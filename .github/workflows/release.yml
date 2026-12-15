@@ -1,0 +1,141 @@
+name: Build & Release CloudLab (Windows x64)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g., 1.0.0)"
+        required: true
+        default: "1.0.0"
+      publish_public_release:
+        description: "Publish release assets to OtienoOdu/CloudLab"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows x64 Installer
+    runs-on: windows-latest
+    shell: pwsh
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies & audit
+        run: |
+          npm ci
+          npm audit --audit-level=high
+          npm run typecheck
+
+      - name: Build bundled agent binaries (cloudlab-cli & cloudlab-mcp)
+        working-directory: src-tauri
+        run: |
+          cargo build --release --bin cloudlab-cli --bin cloudlab-mcp
+
+      - name: Pre-bundle Authenticode signing (if PFX or Azure Trusted Signing configured)
+        env:
+          WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
+          AZURE_SIGN_ENDPOINT: ${{ secrets.AZURE_SIGN_ENDPOINT }}
+          AZURE_SIGN_ACCOUNT: ${{ secrets.AZURE_SIGN_ACCOUNT }}
+          AZURE_SIGN_PROFILE: ${{ secrets.AZURE_SIGN_PROFILE }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:AZURE_SIGN_ENDPOINT -and $env:AZURE_SIGN_ACCOUNT -and $env:AZURE_SIGN_PROFILE) {
+            Install-Module -Name TrustedSigning -Force -Scope CurrentUser
+            .\scripts\sign-release.ps1 -Version $version -Mode azure -PreBundle `
+              -AzureEndpoint $env:AZURE_SIGN_ENDPOINT `
+              -AzureAccountName $env:AZURE_SIGN_ACCOUNT `
+              -AzureCertProfile $env:AZURE_SIGN_PROFILE
+          } elseif ($env:WINDOWS_PFX_BASE64) {
+            $pfxPath = Join-Path $env:RUNNER_TEMP "cloudlab-signing.pfx"
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_PFX_BASE64))
+            .\scripts\sign-release.ps1 -Version $version -Mode pfx -PreBundle `
+              -PfxPath $pfxPath -PfxPassword $env:WINDOWS_PFX_PASSWORD
+          } else {
+            Write-Host "No code-signing secrets configured; building unsigned CI artifacts."
+          }
+
+      - name: Build CloudLab NSIS installer
+        run: npx tauri build --bundles nsis
+
+      - name: Sign final installer & generate SHA256SUMS.txt
+        env:
+          WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
+          AZURE_SIGN_ENDPOINT: ${{ secrets.AZURE_SIGN_ENDPOINT }}
+          AZURE_SIGN_ACCOUNT: ${{ secrets.AZURE_SIGN_ACCOUNT }}
+          AZURE_SIGN_PROFILE: ${{ secrets.AZURE_SIGN_PROFILE }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:AZURE_SIGN_ENDPOINT -and $env:AZURE_SIGN_ACCOUNT -and $env:AZURE_SIGN_PROFILE) {
+            .\scripts\sign-release.ps1 -Version $version -Mode azure `
+              -AzureEndpoint $env:AZURE_SIGN_ENDPOINT `
+              -AzureAccountName $env:AZURE_SIGN_ACCOUNT `
+              -AzureCertProfile $env:AZURE_SIGN_PROFILE
+          } elseif ($env:WINDOWS_PFX_BASE64) {
+            $pfxPath = Join-Path $env:RUNNER_TEMP "cloudlab-signing.pfx"
+            .\scripts\sign-release.ps1 -Version $version -Mode pfx `
+              -PfxPath $pfxPath -PfxPassword $env:WINDOWS_PFX_PASSWORD
+            Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue
+          } else {
+            .\scripts\sign-release.ps1 -Version $version -Mode checksums-only
+          }
+
+      - name: Smoke-test CLI & MCP binaries
+        run: |
+          .\src-tauri\target\release\cloudlab-cli.exe --help
+          $initReq = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"1.0"}}}'
+          $resp = $initReq | .\src-tauri\target\release\cloudlab-mcp.exe
+          Write-Host $resp
+          if ($resp -notmatch '"name":"cloudlab-mcp"') { throw "MCP smoke test failed!" }
+
+      - name: Upload Windows Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudlab-windows-x64
+          path: |
+            src-tauri/target/release/bundle/nsis/CloudLab_*_x64-setup.exe
+            src-tauri/target/release/bundle/nsis/SHA256SUMS.txt
+
+      - name: Publish GitHub Release to OtienoOdu/CloudLab
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_public_release == true
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: OtienoOdu/CloudLab
+          token: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', inputs.version) }}
+          name: "CloudLab ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', inputs.version) }}"
+          generate_release_notes: true
+          files: |
+            src-tauri/target/release/bundle/nsis/CloudLab_*_x64-setup.exe
+            src-tauri/target/release/bundle/nsis/SHA256SUMS.txt

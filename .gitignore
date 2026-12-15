@@ -1,0 +1,43 @@
+# Dependencies & Build Outputs
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+
+# Logs & OS Artifacts
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Environment & Secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+
+# Certificates & Private Keys (NEVER commit)
+*.pfx
+*.p12
+*.pem
+*.key
+*.cer
+*.crt
+*.jks
+
+# Databases, VM Disks & Images (NEVER commit)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.vdi
+*.vmdk
+*.vhd
+*.iso
+*.img
+
+# Local Release Staging & Public Repo Subfolder
+public-release-repo/
+SHA256SUMS.txt
+*.exe
+*.msi
