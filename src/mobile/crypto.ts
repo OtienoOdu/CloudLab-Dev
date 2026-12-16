@@ -15,6 +15,8 @@ const IDB_STORE = "keys";
 const PAIR_STORAGE_KEY = "cloudlab_mobile_pairing_v1";
 const FALLBACK_SK_KEY = "cloudlab_mobile_lan_p256_sk_v1";
 
+let cachedIdentity: MobileIdentity | null = null;
+
 // Standard ASN.1 DER SPKI header for an uncompressed 65-byte NIST P-256 public key (total 91 bytes)
 const P256_SPKI_PREFIX = new Uint8Array([
   0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01,
@@ -151,22 +153,33 @@ export interface MobileIdentity {
 /**
  * Load or generate this phone's persistent ECDSA P-256 identity key.
  */
-export async function getOrCreateMobileIdentity(): Promise<MobileIdentity> {
-  if (isWebCryptoAvailable()) {
+export async function getOrCreateMobileIdentity(preferredMode?: "webcrypto" | "lan_p256"): Promise<MobileIdentity> {
+  if (cachedIdentity && (!preferredMode || cachedIdentity.mode === preferredMode)) {
+    return cachedIdentity;
+  }
+
+  if (preferredMode !== "lan_p256" && isWebCryptoAvailable()) {
     try {
       let kp = await idbGet<CryptoKeyPair>("p256_identity");
       if (!kp?.privateKey || !kp?.publicKey) {
-        kp = await window.crypto.subtle.generateKey(
-          { name: "ECDSA", namedCurve: "P-256" },
-          false, // Non-extractable private key!
-          ["sign", "verify"]
-        );
-        await idbSet("p256_identity", kp);
+        // If caller specifically expects an existing webcrypto pairing, retry IDB once before generating
+        if (preferredMode === "webcrypto") {
+          await new Promise((r) => setTimeout(r, 120));
+          kp = await idbGet<CryptoKeyPair>("p256_identity");
+        }
+        if (!kp?.privateKey || !kp?.publicKey) {
+          kp = await window.crypto.subtle.generateKey(
+            { name: "ECDSA", namedCurve: "P-256" },
+            false, // Non-extractable private key!
+            ["sign", "verify"]
+          );
+          await idbSet("p256_identity", kp);
+        }
       }
       const spki = new Uint8Array(await window.crypto.subtle.exportKey("spki", kp.publicKey));
       const publicKeySpkiB64 = bytesToBase64(spki);
       const priv = kp.privateKey;
-      return {
+      cachedIdentity = {
         mode: "webcrypto",
         publicKeySpkiB64,
         signBytes: async (data: Uint8Array) => {
@@ -180,7 +193,11 @@ export async function getOrCreateMobileIdentity(): Promise<MobileIdentity> {
           return bytesToBase64(new Uint8Array(sigBuf));
         },
       };
+      return cachedIdentity;
     } catch {
+      if (preferredMode === "webcrypto") {
+        throw new Error("Secure key storage temporarily unavailable. Tap refresh to retry.");
+      }
       // Fall through cleanly if IndexedDB or WebCrypto is unavailable in private browsing
     }
   }
@@ -201,7 +218,7 @@ export async function getOrCreateMobileIdentity(): Promise<MobileIdentity> {
   spki.set(uncompressedPub, P256_SPKI_PREFIX.length);
   const publicKeySpkiB64 = bytesToBase64(spki);
 
-  return {
+  cachedIdentity = {
     mode: "lan_p256",
     publicKeySpkiB64,
     signBytes: async (data: Uint8Array) => {
@@ -209,6 +226,7 @@ export async function getOrCreateMobileIdentity(): Promise<MobileIdentity> {
       return bytesToBase64(sigBytes);
     },
   };
+  return cachedIdentity;
 }
 
 /**
@@ -239,27 +257,55 @@ export function loadStoredPairing(): StoredPairing | null {
   }
 }
 
+export async function restoreStoredPairingAsync(): Promise<StoredPairing | null> {
+  const fromLs = loadStoredPairing();
+  if (fromLs) return fromLs;
+  try {
+    const fromIdb = await idbGet<StoredPairing>("pairing_record");
+    if (fromIdb?.deviceId) {
+      try {
+        localStorage.setItem(PAIR_STORAGE_KEY, JSON.stringify(fromIdb));
+      } catch {
+        // ignore storage quota errors
+      }
+      return fromIdb;
+    }
+  } catch {
+    // ignore IDB errors
+  }
+  return null;
+}
+
 export function saveStoredPairing(p: StoredPairing): void {
-  localStorage.setItem(PAIR_STORAGE_KEY, JSON.stringify(p));
+  try {
+    localStorage.setItem(PAIR_STORAGE_KEY, JSON.stringify(p));
+  } catch {
+    // ignore
+  }
+  void idbSet("pairing_record", p).catch(() => {});
 }
 
 export async function clearStoredPairing(): Promise<void> {
+  cachedIdentity = null;
   localStorage.removeItem(PAIR_STORAGE_KEY);
   localStorage.removeItem(FALLBACK_SK_KEY);
   await idbClear();
 }
 
-/**
- * Signed HTTP fetch against CloudLab Desktop's Remote Companion Bridge.
- * Signs `METHOD\nPATH\nTIMESTAMP_MS\nNONCE\nSHA256(BODY)` with this phone's P-256 key.
- */
-export async function signedFetch<T>(
+export function isDeviceRevokedError(err: unknown): boolean {
+  const e = err as (Error & { status?: number }) | null | undefined;
+  if (!e || e.status !== 401) return false;
+  const msg = (e.message || "").toLowerCase();
+  return msg.includes("revoked") || msg.includes("not paired");
+}
+
+async function performSignedFetchOnce<T>(
   pairing: StoredPairing,
   method: "GET" | "POST",
   path: string,
   bodyObj?: unknown
 ): Promise<T> {
-  const id = await getOrCreateMobileIdentity();
+  const id = await getOrCreateMobileIdentity(pairing.keyMode);
   const ts = String(Date.now());
   const nonce = randomHex(16);
   const bodyStr = bodyObj !== undefined ? JSON.stringify(bodyObj) : "";
@@ -295,8 +341,34 @@ export async function signedFetch<T>(
   return data as T;
 }
 
+/**
+ * Signed HTTP fetch against CloudLab Desktop's Remote Companion Bridge.
+ * Signs `METHOD\nPATH\nTIMESTAMP_MS\nNONCE\nSHA256(BODY)` with this phone's P-256 key.
+ * Automatically retries once with a fresh timestamp if a backgrounded/sleeping request expired.
+ */
+export async function signedFetch<T>(
+  pairing: StoredPairing,
+  method: "GET" | "POST",
+  path: string,
+  bodyObj?: unknown
+): Promise<T> {
+  try {
+    return await performSignedFetchOnce<T>(pairing, method, path, bodyObj);
+  } catch (e) {
+    const err = e as Error & { status?: number };
+    const msg = (err.message || "").toLowerCase();
+    if (
+      err.status === 401 &&
+      (msg.includes("timestamp") || msg.includes("window") || msg.includes("replay"))
+    ) {
+      return await performSignedFetchOnce<T>(pairing, method, path, bodyObj);
+    }
+    throw e;
+  }
+}
+
 export async function buildSignedWsUrl(pairing: StoredPairing): Promise<string> {
-  const id = await getOrCreateMobileIdentity();
+  const id = await getOrCreateMobileIdentity(pairing.keyMode);
   const ts = String(Date.now());
   const nonce = randomHex(16);
   const emptyHash = bytesToHex(sha256(new Uint8Array(0)));

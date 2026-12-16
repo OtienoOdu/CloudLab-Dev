@@ -413,7 +413,7 @@ impl SecurityGuard {
     fn check_and_record_nonce(&mut self, nonce: &str) -> bool {
         let now = Instant::now();
         while let Some((_, ts)) = self.seen_nonces.front() {
-            if now.duration_since(*ts) > Duration::from_secs(90) {
+            if now.duration_since(*ts) > Duration::from_secs(250) {
                 self.seen_nonces.pop_front();
             } else {
                 break;
@@ -1324,15 +1324,15 @@ fn verify_device_request(
         return Err((StatusCode::UNAUTHORIZED, "Missing X-CloudLab-Signature header.".into()));
     };
 
-    // Enforce +/- 45 second replay window
+    // Enforce +/- 120 second replay window (backed by 250s anti-replay nonce cache)
     let Ok(ts_ms) = ts_str.parse::<i64>() else {
         return Err((StatusCode::UNAUTHORIZED, "Invalid timestamp header.".into()));
     };
     let now_ms = Utc::now().timestamp_millis();
-    if (now_ms - ts_ms).abs() > 45_000 {
+    if (now_ms - ts_ms).abs() > 120_000 {
         return Err((
             StatusCode::UNAUTHORIZED,
-            "Request timestamp outside +/-45s security window. Check device clock.".into(),
+            "Request timestamp outside +/-120s security window. Check device clock.".into(),
         ));
     }
 

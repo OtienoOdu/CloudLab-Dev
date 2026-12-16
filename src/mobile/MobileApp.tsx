@@ -37,7 +37,9 @@ import {
   computeSasCode,
   decodeBase64UrlJson,
   getOrCreateMobileIdentity,
+  isDeviceRevokedError,
   loadStoredPairing,
+  restoreStoredPairingAsync,
   saveStoredPairing,
   signedFetch,
   type QrPairingPayload,
@@ -439,9 +441,25 @@ export function MobileApp() {
 
   const [pairing, setPairing] = React.useState<StoredPairing | null>(() => loadStoredPairing());
   const [tab, setTab] = React.useState<MobileTab>("fleet");
-  const [overview, setOverview] = React.useState<MobileOverviewResponse | null>(null);
+  const [overview, setOverview] = React.useState<MobileOverviewResponse | null>(() => {
+    try {
+      const cached = localStorage.getItem("cloudlab_mobile_overview_cache_v1");
+      return cached ? (JSON.parse(cached) as MobileOverviewResponse) : null;
+    } catch {
+      return null;
+    }
+  });
   const [loading, setLoading] = React.useState(false);
+  const [offline, setOffline] = React.useState(false);
   const [wsLive, setWsLive] = React.useState(false);
+
+  // Restore pairing from IndexedDB backup if Android WebView evicted localStorage
+  React.useEffect(() => {
+    if (pairing) return;
+    void restoreStoredPairingAsync().then((restored) => {
+      if (restored) setPairing(restored);
+    });
+  }, [pairing]);
   const [banner, setBanner] = React.useState<{ tone: "ok" | "err" | "info"; text: string } | null>(null);
 
   // Droplet Detail State
@@ -473,40 +491,78 @@ export function MobileApp() {
     try {
       const data = await signedFetch<MobileOverviewResponse>(pairing, "GET", "/api/m/overview");
       setOverview(data);
+      setOffline(false);
+      try {
+        localStorage.setItem("cloudlab_mobile_overview_cache_v1", JSON.stringify(data));
+      } catch {
+        // ignore quota
+      }
     } catch (e) {
-      const err = e as Error & { status?: number };
-      if (err.status === 401) {
-        showNotice("err", "Device was revoked on Desktop. Please pair again.");
+      if (isDeviceRevokedError(e)) {
+        showNotice("err", "This device was revoked on CloudLab Desktop. Please pair again.");
         await clearStoredPairing();
+        localStorage.removeItem("cloudlab_mobile_overview_cache_v1");
         setPairing(null);
       } else {
-        showNotice("err", err.message || "Could not reach CloudLab Desktop.");
+        // Never wipe pairing on transient network, offline, sleep, or clock jitter errors!
+        setOffline(true);
+        const err = e as Error;
+        const msg = err.message || "Desktop unreachable";
+        if (!document.hidden) {
+          showNotice(
+            "info",
+            msg.toLowerCase().includes("fetch")
+              ? "Desktop offline or away from LAN — session kept. Tap refresh when back in range."
+              : msg
+          );
+        }
       }
     } finally {
       setLoading(false);
     }
   }, [pairing, showNotice]);
 
-  // Initial load + live WebSocket subscription
+  // Initial load + background-safe polling + foreground auto-reconnect WebSocket
   React.useEffect(() => {
     if (!pairing) return;
     void refreshOverview();
-    const poll = window.setInterval(() => void refreshOverview(), 20000);
 
     let ws: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
     let alive = true;
+
     const connectWs = async () => {
+      if (!alive || document.hidden) return;
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+        return;
+      }
       try {
         const url = await buildSignedWsUrl(pairing);
-        if (!alive) return;
+        if (!alive || document.hidden) return;
         ws = new WebSocket(url);
-        ws.onopen = () => setWsLive(true);
-        ws.onclose = () => setWsLive(false);
+        ws.onopen = () => {
+          setWsLive(true);
+          setOffline(false);
+        };
+        ws.onclose = () => {
+          setWsLive(false);
+          ws = null;
+          if (alive && !document.hidden) {
+            if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+            reconnectTimer = window.setTimeout(() => void connectWs(), 5000);
+          }
+        };
+        ws.onerror = () => {
+          setWsLive(false);
+        };
         ws.onmessage = (ev) => {
           try {
             const msg = JSON.parse(String(ev.data));
             if (msg.type === "revoked") {
-              void clearStoredPairing().then(() => setPairing(null));
+              void clearStoredPairing().then(() => {
+                localStorage.removeItem("cloudlab_mobile_overview_cache_v1");
+                setPairing(null);
+              });
             } else if (msg.type === "refresh") {
               void refreshOverview();
             }
@@ -516,13 +572,45 @@ export function MobileApp() {
         };
       } catch {
         setWsLive(false);
+        if (alive && !document.hidden) {
+          if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+          reconnectTimer = window.setTimeout(() => void connectWs(), 6000);
+        }
       }
     };
+
     void connectWs();
+
+    // Pause polling while screen is off / app is backgrounded so stale timestamps never queue
+    const poll = window.setInterval(() => {
+      if (!document.hidden) {
+        void refreshOverview();
+      }
+    }, 20000);
+
+    const handleResume = () => {
+      if (!document.hidden) {
+        void refreshOverview();
+        void connectWs();
+      } else {
+        // Cleanly close socket while screen off; will reconnect immediately on resume
+        ws?.close();
+        ws = null;
+        setWsLive(false);
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleResume);
+    window.addEventListener("focus", handleResume);
+    window.addEventListener("online", handleResume);
 
     return () => {
       alive = false;
       window.clearInterval(poll);
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      document.removeEventListener("visibilitychange", handleResume);
+      window.removeEventListener("focus", handleResume);
+      window.removeEventListener("online", handleResume);
       ws?.close();
     };
   }, [pairing, refreshOverview]);
@@ -764,9 +852,12 @@ export function MobileApp() {
     : 0;
 
   return (
-    <div className="flex h-screen flex-col bg-canvas text-ink">
+    <div className="flex h-[100dvh] flex-col bg-canvas text-ink overflow-hidden">
       {/* Top Safe-Area Header */}
-      <header className="flex shrink-0 items-center justify-between border-b border-border bg-surface px-4 py-3">
+      <header
+        className="flex shrink-0 items-center justify-between border-b border-border bg-surface px-4 pb-3"
+        style={{ paddingTop: "max(0.75rem, env(safe-area-inset-top))" }}
+      >
         <div className="flex items-center gap-2.5 min-w-0">
           {selectedDropletId ? (
             <button
@@ -789,6 +880,10 @@ export function MobileApp() {
               {wsLive ? (
                 <span className="inline-flex items-center gap-1 text-status-ok">
                   <Wifi className="h-3 w-3" /> Live
+                </span>
+              ) : offline ? (
+                <span className="inline-flex items-center gap-1 text-ink-muted">
+                  <WifiOff className="h-3 w-3" /> Reconnecting
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 text-status-warn">
@@ -1490,7 +1585,7 @@ export function MobileApp() {
             e.preventDefault();
             void handleSendAi();
           }}
-          className="fixed bottom-16 left-0 right-0 border-t border-border bg-surface/95 px-3 py-2.5 backdrop-blur"
+          className="shrink-0 border-t border-border bg-surface/95 px-3 py-2.5 backdrop-blur"
         >
           <div className="flex items-center gap-2">
             <input
@@ -1511,7 +1606,10 @@ export function MobileApp() {
       )}
 
       {/* Bottom Tab Navigation Bar */}
-      <nav className="fixed bottom-0 left-0 right-0 flex h-16 items-center justify-around border-t border-border bg-surface/95 px-2 backdrop-blur">
+      <nav
+        className="flex shrink-0 items-center justify-around border-t border-border bg-surface/95 px-2 pt-2 backdrop-blur"
+        style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))" }}
+      >
         {[
           { id: "fleet" as const, label: "Fleet", icon: Server },
           { id: "domains" as const, label: "Domains", icon: Globe },
