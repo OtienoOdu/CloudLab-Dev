@@ -125,7 +125,7 @@ export function VolumesPage() {
                       size="xs"
                       onClick={() => void api.deleteVolume(v.id).then(() => load())}
                     >
-                      <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                      <Trash2 className="h-3.5 w-3.5 text-status-danger" />
                     </Button>
                   </td>
                 </tr>

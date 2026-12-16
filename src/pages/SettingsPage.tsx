@@ -5,7 +5,9 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Heart,
   KeyRound,
+  Minus,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -13,7 +15,10 @@ import {
   ShieldCheck,
   Trash2,
 } from "lucide-react";
-import { Button, Card, formatBytes } from "@/components/ui/primitives";
+import { Button, Card, cn, formatBytes } from "@/components/ui/primitives";
+import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
+import { Switch } from "@/components/ui/switch";
 import { ChangelogRenderer } from "@/components/updates/UpdateDialog";
 import { useCloudLabStore } from "@/stores/useCloudLabStore";
 import { api, events, formatApiError, isTauriRuntime } from "@/lib/tauri";
@@ -42,6 +47,8 @@ export function SettingsPage() {
   const [installingUpdate, setInstallingUpdate] = React.useState(false);
   const [otaState, setOtaState] = React.useState<OtaUpdateState | null>(null);
   const [showChangelog, setShowChangelog] = React.useState(false);
+  const [donationAmount, setDonationAmount] = React.useState<number>(10);
+  const [customDonationInput, setCustomDonationInput] = React.useState<string>("10");
 
   React.useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -307,7 +314,7 @@ export function SettingsPage() {
                         void api.deleteCachedImage(img.id).then(() => refreshDiagnostics())
                       }
                     >
-                      <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                      <Trash2 className="h-3.5 w-3.5 text-status-danger" />
                       Purge Cache
                     </Button>
                   ) : (
@@ -396,7 +403,7 @@ export function SettingsPage() {
                       void api.deleteSshKey(k.id).then(() => refreshSshKeys())
                     }
                   >
-                    <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                    <Trash2 className="h-3.5 w-3.5 text-status-danger" />
                   </Button>
                 </div>
               </div>
@@ -410,7 +417,7 @@ export function SettingsPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="font-semibold text-ink">
-              Software Updates (OTA) — CloudLab v{otaState?.currentVersion ?? "1.1.0"}
+              Software Updates (OTA) — CloudLab v{otaState?.currentVersion ?? "1.2.0"}
             </div>
             <div className="mt-0.5 text-[11px] text-ink-muted">
               Automatically checks <code className="font-mono">OtienoOdu/CloudLab</code> GitHub Releases with Ed25519 signature verification and in-place passive upgrades.
@@ -461,31 +468,29 @@ export function SettingsPage() {
         </div>
 
         {/* Auto-Update Preferences */}
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 rounded border border-border bg-canvas p-3">
-          <label className="flex items-center gap-2 text-ink cursor-pointer">
-            <input
-              type="checkbox"
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 rounded-md border border-border bg-canvas p-3.5">
+          <div className="flex items-center justify-between gap-3 text-ink">
+            <span>Auto-check updates on launch &amp; every 6 hours</span>
+            <Switch
               checked={form.autoCheckUpdates ?? true}
-              onChange={(e) => {
-                const next = { ...form, autoCheckUpdates: e.target.checked };
+              onCheckedChange={(checked) => {
+                const next = { ...form, autoCheckUpdates: checked };
                 setForm(next);
                 void updateSettings(next);
               }}
             />
-            <span>Automatically check for updates on launch & every 6 hours</span>
-          </label>
-          <label className="flex items-center gap-2 text-ink cursor-pointer">
-            <input
-              type="checkbox"
-              checked={form.autoDownloadUpdates ?? true}
-              onChange={(e) => {
-                const next = { ...form, autoDownloadUpdates: e.target.checked };
-                setForm(next);
-                void updateSettings(next);
-              }}
-            />
+          </div>
+          <div className="flex items-center justify-between gap-3 text-ink">
             <span>Auto-download Ed25519-signed updates in background</span>
-          </label>
+            <Switch
+              checked={form.autoDownloadUpdates ?? true}
+              onCheckedChange={(checked) => {
+                const next = { ...form, autoDownloadUpdates: checked };
+                setForm(next);
+                void updateSettings(next);
+              }}
+            />
+          </div>
         </div>
 
         {/* Live OTA Update Status Box */}
@@ -494,7 +499,7 @@ export function SettingsPage() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 {otaState.status === "ready" || otaState.status === "up_to_date" ? (
-                  <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
+                  <CheckCircle2 className="h-4 w-4 text-status-ok shrink-0" />
                 ) : (
                   <ShieldCheck className="h-4 w-4 text-ink-secondary shrink-0" />
                 )}
@@ -581,12 +586,7 @@ export function SettingsPage() {
                     {otaState.totalBytes ? formatBytes(otaState.totalBytes) : "Streaming"} ({otaState.percent.toFixed(0)}%)
                   </span>
                 </div>
-                <div className="h-1.5 w-full overflow-hidden rounded bg-border">
-                  <div
-                    className="h-full bg-brand transition-all duration-150"
-                    style={{ width: `${Math.max(4, Math.min(100, otaState.percent))}%` }}
-                  />
-                </div>
+                <Progress value={Math.max(4, otaState.percent)} />
               </div>
             )}
 
@@ -608,6 +608,182 @@ export function SettingsPage() {
         <p className="text-[11px] text-ink-muted">
           CloudLab is not affiliated with, endorsed by, or an official product of DigitalOcean, Oracle Corporation, Canonical Ltd., or Cloudflare.
         </p>
+      </Card>
+
+      {/* Support & Donate to CloudLab (Final Section) */}
+      <Card className="p-5 text-xs space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-brand/40 bg-brand-subtle text-brand-text">
+              <Heart className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-ink">Support CloudLab Development</h2>
+              <p className="mt-0.5 text-xs text-ink-secondary">
+                CloudLab is free and open source. If it saves you cloud bills or helps you learn and stage projects faster, consider supporting ongoing development.
+              </p>
+            </div>
+          </div>
+          <span className="rounded border border-border-strong bg-surface-elevated px-2 py-1 font-mono text-[11px] text-ink-secondary">
+            PayPal · ooduor20@gmail.com
+          </span>
+        </div>
+
+        {/* Predefined Amounts starting from $5 */}
+        <div className="space-y-2">
+          <div className="text-[11px] font-medium text-ink-secondary">Choose a predefined amount (USD)</div>
+          <div className="grid grid-cols-5 gap-2">
+            {[5, 10, 25, 50, 100].map((preset) => {
+              const selected = donationAmount === preset;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => {
+                    setDonationAmount(preset);
+                    setCustomDonationInput(String(preset));
+                  }}
+                  className={cn(
+                    "h-9 rounded-md border font-mono text-xs font-semibold transition-colors",
+                    selected
+                      ? "border-brand bg-brand-subtle text-ink"
+                      : "border-border-strong bg-canvas text-ink-secondary hover:border-brand/60 hover:text-ink"
+                  )}
+                >
+                  ${preset}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Custom Amount Adjuster */}
+        <div className="rounded-md border border-border bg-canvas p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="font-medium text-ink">Custom Amount</div>
+              <div className="text-[11px] text-ink-muted">
+                Use the slider, step buttons, or type any custom USD amount.
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant="outline"
+                size="icon"
+                type="button"
+                aria-label="Decrease donation amount"
+                onClick={() => {
+                  const next = Math.max(1, Number((donationAmount - 5).toFixed(2)));
+                  setDonationAmount(next);
+                  setCustomDonationInput(String(next));
+                }}
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </Button>
+              <div className="relative w-28">
+                <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 font-mono text-xs text-ink-muted">
+                  $
+                </span>
+                <Input
+                  type="number"
+                  min={1}
+                  max={10000}
+                  step="any"
+                  value={customDonationInput}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setCustomDonationInput(raw);
+                    const parsed = parseFloat(raw);
+                    if (!Number.isNaN(parsed) && parsed >= 1) {
+                      setDonationAmount(Math.min(10000, parsed));
+                    }
+                  }}
+                  onBlur={() => {
+                    const parsed = parseFloat(customDonationInput);
+                    const safe =
+                      Number.isNaN(parsed) || parsed < 1
+                        ? 5
+                        : Math.min(10000, Math.round(parsed * 100) / 100);
+                    setDonationAmount(safe);
+                    setCustomDonationInput(String(safe));
+                  }}
+                  className="pl-6 text-right font-mono font-semibold"
+                />
+              </div>
+              <Button
+                variant="outline"
+                size="icon"
+                type="button"
+                aria-label="Increase donation amount"
+                onClick={() => {
+                  const next = Math.min(10000, Number((donationAmount + 5).toFixed(2)));
+                  setDonationAmount(next);
+                  setCustomDonationInput(String(next));
+                }}
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <input
+              type="range"
+              min={5}
+              max={200}
+              step={5}
+              value={Math.min(200, Math.max(5, Math.round(donationAmount / 5) * 5))}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setDonationAmount(v);
+                setCustomDonationInput(String(v));
+              }}
+              className="w-full accent-violet-500"
+            />
+            <div className="flex justify-between font-mono text-[10px] text-ink-muted">
+              <span>$5</span>
+              <span>$50</span>
+              <span>$100</span>
+              <span>$150</span>
+              <span>$200+</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <Button
+            variant="outline"
+            size="sm"
+            type="button"
+            onClick={() => {
+              void navigator.clipboard.writeText("ooduor20@gmail.com");
+              pushToast({
+                title: "Copied PayPal account",
+                description: "ooduor20@gmail.com copied to clipboard.",
+                tone: "info",
+              });
+            }}
+          >
+            <Copy className="h-3.5 w-3.5" />
+            Copy PayPal Email
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            type="button"
+            onClick={() => {
+              const safeAmount = Math.max(1, Math.round(donationAmount * 100) / 100);
+              const url = `https://www.paypal.com/donate/?business=ooduor20%40gmail.com&amount=${encodeURIComponent(
+                safeAmount.toFixed(2)
+              )}&currency_code=USD&item_name=Support+CloudLab+Development`;
+              void api.openExternalUrl(url);
+            }}
+          >
+            <Heart className="h-3.5 w-3.5" />
+            Donate ${donationAmount % 1 === 0 ? donationAmount : donationAmount.toFixed(2)} via PayPal
+            <ExternalLink className="h-3.5 w-3.5" />
+          </Button>
+        </div>
       </Card>
     </div>
   );

@@ -1,4 +1,5 @@
 import React from "react";
+import type { ColumnDef } from "@tanstack/react-table";
 import {
   CheckCircle2,
   Copy,
@@ -14,6 +15,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { Button, Card, StatusDot, cn } from "@/components/ui/primitives";
+import { DataTable } from "@/components/ui/data-table";
+import { Switch } from "@/components/ui/switch";
 import { useCloudLabStore } from "@/stores/useCloudLabStore";
 import { api, formatApiError, isTauriRuntime } from "@/lib/tauri";
 import type {
@@ -408,6 +411,80 @@ export function DomainsPage() {
     wizAccessMode === "custom_relay" ||
     wizAccessMode === "local_domain";
 
+  const domainColumns = React.useMemo<ColumnDef<DomainRecord>[]>(
+    () => [
+      {
+        accessorKey: "domain",
+        header: "Domain",
+        cell: ({ row }) => (
+          <span className="font-mono font-semibold text-ink">{row.original.domain}</span>
+        ),
+      },
+      {
+        accessorKey: "provider",
+        header: "Registrar / Provider",
+        cell: ({ row }) => (
+          <span className="capitalize text-ink-secondary">{row.original.provider}</span>
+        ),
+      },
+      {
+        accessorKey: "accessMode",
+        header: "Access Architecture",
+        cell: ({ row }) => (
+          <span className="font-mono text-[11px] text-ink-secondary">{row.original.accessMode}</span>
+        ),
+      },
+      {
+        accessorKey: "sslStatus",
+        header: "SSL / TLS",
+        cell: ({ row }) => {
+          const d = row.original;
+          return (
+            <StatusDot
+              status={
+                d.sslStatus === "cloudflare_edge" ||
+                d.sslStatus === "active" ||
+                d.sslStatus === "local_http"
+                  ? "ok"
+                  : "warn"
+              }
+              label={d.sslStatus}
+            />
+          );
+        },
+      },
+      {
+        id: "actions",
+        header: () => <div className="text-right">Actions</div>,
+        enableSorting: false,
+        cell: ({ row }) => {
+          const d = row.original;
+          return (
+            <div className="flex items-center justify-end gap-1.5">
+              <Button
+                variant="secondary"
+                size="xs"
+                loading={verifying}
+                onClick={() => void handleVerifyDomain(d.domain, d.dropletId, d.accessMode)}
+              >
+                <ShieldCheck className="h-3 w-3" />
+                Verify Live
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => void api.deleteDomain(d.id).then(() => loadAll())}
+              >
+                <Trash2 className="h-3.5 w-3.5 text-status-danger" />
+              </Button>
+            </div>
+          );
+        },
+      },
+    ],
+    [loadAll, verifying]
+  );
+
   const provConnected = (id: string) =>
     dnsStatuses.find((s) => s.provider === id)?.connected ?? false;
 
@@ -451,67 +528,21 @@ export function DomainsPage() {
         ))}
       </div>
 
-      {/* TAB 1: DOMAINS */}
+      {/* TAB 1: DOMAINS (TanStack Table) */}
       {tab === "domains" && (
         <div className="space-y-4">
-          <Card className="overflow-hidden">
-            {domains.length === 0 ? (
-              <div className="p-8 text-center text-xs text-ink-muted">
-                No domains attached yet. Open the <strong>Domain &amp; Tunnel Wizard</strong> to connect a Namecheap, GoDaddy, Porkbun, Cloudflare, or local custom domain to any running Droplet.
-              </div>
-            ) : (
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-border bg-surface-elevated text-[11px] text-ink-muted">
-                    <th className="px-4 py-2.5">Domain</th>
-                    <th className="px-3 py-2.5">Registrar / Provider</th>
-                    <th className="px-3 py-2.5">Access Architecture</th>
-                    <th className="px-3 py-2.5">SSL / TLS</th>
-                    <th className="px-4 py-2.5 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {domains.map((d) => (
-                    <tr key={d.id}>
-                      <td className="px-4 py-3 font-mono font-semibold text-ink">{d.domain}</td>
-                      <td className="px-3 py-3 capitalize text-ink-secondary">{d.provider}</td>
-                      <td className="px-3 py-3 font-mono text-[11px] text-ink-secondary">{d.accessMode}</td>
-                      <td className="px-3 py-3">
-                        <StatusDot
-                          status={
-                            d.sslStatus === "cloudflare_edge" ||
-                            d.sslStatus === "active" ||
-                            d.sslStatus === "local_http"
-                              ? "ok"
-                              : "warn"
-                          }
-                          label={d.sslStatus}
-                        />
-                      </td>
-                      <td className="px-4 py-3 text-right space-x-1.5">
-                        <Button
-                          variant="secondary"
-                          size="xs"
-                          loading={verifying}
-                          onClick={() => void handleVerifyDomain(d.domain, d.dropletId, d.accessMode)}
-                        >
-                          <ShieldCheck className="h-3 w-3" />
-                          Verify Live
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          onClick={() => void api.deleteDomain(d.id).then(() => loadAll())}
-                        >
-                          <Trash2 className="h-3.5 w-3.5 text-red-500" />
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </Card>
+          <DataTable
+            columns={domainColumns}
+            data={domains}
+            searchPlaceholder="Filter domains by hostname, registrar, or access mode..."
+            emptyMessage="No domains attached yet. Open the Domain & Tunnel Wizard to connect a Namecheap, GoDaddy, Porkbun, Cloudflare, or local custom domain."
+            emptyAction={
+              <Button variant="primary" size="xs" onClick={() => setTab("wizard")}>
+                <Plus className="h-3 w-3" />
+                Connect Domain / Tunnel
+              </Button>
+            }
+          />
 
           {verifyResult && <VerificationCard result={verifyResult} />}
         </div>
@@ -1080,7 +1111,7 @@ export function DomainsPage() {
           {tunnelLogs && (
             <Card className="p-4">
               <div className="mb-2 text-xs font-semibold text-ink">In-VM Tunnel Service Logs</div>
-              <pre className="max-h-64 overflow-auto rounded bg-[#111111] p-3 font-mono text-[11px] text-zinc-300">
+              <pre className="max-h-64 overflow-auto rounded bg-[#0c0c11] p-3 font-mono text-[11px] text-[#e4e4ee] border border-border">
                 {tunnelLogs}
               </pre>
             </Card>
@@ -1349,14 +1380,10 @@ export function DomainsPage() {
           </div>
 
           {wizAccessMode === "public_ip" && (
-            <label className="flex items-center gap-2 text-ink cursor-pointer">
-              <input
-                type="checkbox"
-                checked={wizEnableSsl}
-                onChange={(e) => setWizEnableSsl(e.target.checked)}
-              />
+            <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-surface-elevated/40 px-3.5 py-2.5 text-ink">
               <span>Automatically install Certbot and issue free Let&apos;s Encrypt HTTPS certificate inside Ubuntu</span>
-            </label>
+              <Switch checked={wizEnableSsl} onCheckedChange={setWizEnableSsl} />
+            </div>
           )}
 
           {/* Registrar-Specific DNS / NS Switch Guide */}
@@ -1427,7 +1454,7 @@ export function DomainsPage() {
           {tlsResult && (
             <div className="rounded border border-border-strong bg-canvas p-3.5 text-xs space-y-1">
               <div className="flex items-center gap-2 font-semibold text-ink">
-                <Lock className="h-3.5 w-3.5 text-emerald-500" />
+                <Lock className="h-3.5 w-3.5 text-status-ok" />
                 Nginx &amp; TLS Result for {tlsResult.domain}
               </div>
               <div className="text-ink-secondary">{tlsResult.detail}</div>
@@ -1510,7 +1537,7 @@ function VerificationCard({ result }: { result: DomainVerificationResult }) {
       {result.checks.map((c, idx) => (
         <div key={idx} className="flex items-start gap-2">
           {c.passed ? (
-            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
+            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-status-ok" />
           ) : (
             <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-500" />
           )}

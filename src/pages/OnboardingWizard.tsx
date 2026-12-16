@@ -258,7 +258,7 @@ export function OnboardingWizard() {
                   sub={diagnostics ? `of ${diagnostics.host.totalDiskGb} GB total` : "—"}
                 />
                 <SpecBox
-                  icon={<ShieldCheck className="h-4 w-4 text-emerald-400" />}
+                  icon={<ShieldCheck className="h-4 w-4 text-status-ok" />}
                   label="Recommended Max Active VMs"
                   value={diagnostics ? `${diagnostics.host.recommendedMaxVms} Concurrent VMs` : "—"}
                   sub="Leaves headroom for Windows & desktop apps"
@@ -275,10 +275,10 @@ export function OnboardingWizard() {
               </p>
 
               {diagnostics?.vbox.installed ? (
-                <div className="flex items-start gap-3 rounded-md border border-emerald-500/30 bg-emerald-500/10 p-3.5">
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                <div className="flex items-start gap-3 rounded-md border border-border-strong bg-surface-elevated p-3.5">
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-status-ok" />
                   <div className="text-xs">
-                    <div className="font-semibold text-emerald-300">
+                    <div className="font-semibold text-status-ok">
                       VirtualBox {diagnostics.vbox.version} detected
                     </div>
                     <div className="mt-0.5 font-mono text-[11px] text-ink-secondary">
@@ -287,8 +287,8 @@ export function OnboardingWizard() {
                   </div>
                 </div>
               ) : (
-                <div className="space-y-3 rounded-md border border-amber-500/30 bg-amber-500/10 p-4 text-xs">
-                  <div className="flex items-center gap-2 font-semibold text-amber-300">
+                <div className="space-y-3 rounded-md border border-border-strong bg-surface-elevated p-4 text-xs">
+                  <div className="flex items-center gap-2 font-semibold text-status-warn">
                     <XCircle className="h-4 w-4" />
                     VirtualBox not detected at default paths
                   </div>
@@ -339,13 +339,13 @@ export function OnboardingWizard() {
                   <div className="mt-1 flex items-center gap-2 text-sm font-semibold">
                     {diagnostics?.vbox.hwVirtualizationSupported ? (
                       <>
-                        <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                        <span className="text-emerald-400">Enabled</span>
+                        <CheckCircle2 className="h-4 w-4 text-status-ok" />
+                        <span className="text-status-ok">Enabled</span>
                       </>
                     ) : (
                       <>
-                        <AlertTriangle className="h-4 w-4 text-amber-400" />
-                        <span className="text-amber-400">Check BIOS / Hyper-V</span>
+                        <AlertTriangle className="h-4 w-4 text-status-warn" />
+                        <span className="text-status-warn">Check BIOS / Hyper-V</span>
                       </>
                     )}
                   </div>
@@ -412,7 +412,7 @@ export function OnboardingWizard() {
               </p>
 
               {hasUbuntu2404 ? (
-                <div className="flex items-center gap-3 rounded-md border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs text-emerald-300">
+                <div className="flex items-center gap-3 rounded-md border border-border-strong bg-surface-elevated p-4 text-xs text-status-ok">
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
                   <div>
                     Ubuntu Server 24.04 LTS base image is verified and cached locally.

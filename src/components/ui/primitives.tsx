@@ -1,18 +1,26 @@
 import React from "react";
-import { clsx, type ClassValue } from "clsx";
-import { twMerge } from "tailwind-merge";
 import { AlertTriangle, CheckCircle2, Info, Loader2, X, XCircle } from "lucide-react";
 import type { DropletStatus } from "@/types/cloudlab";
 import { useCloudLabStore } from "@/stores/useCloudLabStore";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 
-export function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs));
-}
+export { cn, Button, Card };
 
 export function BrandLogo({ compact = false }: { compact?: boolean }) {
   return (
     <div className="flex items-center gap-2.5 select-none">
-      <div className="relative flex h-7 w-7 items-center justify-center rounded-md border border-border-strong bg-surface-elevated text-ink">
+      <div className="relative flex h-7 w-7 items-center justify-center rounded-md border border-brand/40 bg-brand/15 text-brand-text">
         <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.1">
           <path d="M4 15.5A4.5 4.5 0 0 1 8.5 11h.35A5.5 5.5 0 0 1 19.5 12a3.5 3.5 0 0 1-.5 6.95H8a4 4 0 0 1-4-3.45Z" />
           <path d="M9 15h6" strokeLinecap="round" />
@@ -31,73 +39,8 @@ export function BrandLogo({ compact = false }: { compact?: boolean }) {
   );
 }
 
-interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: "primary" | "secondary" | "ghost" | "danger" | "outline";
-  size?: "xs" | "sm" | "md";
-  loading?: boolean;
-}
-
-export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant = "secondary", size = "md", loading, disabled, children, ...props }, ref) => {
-    const variants = {
-      primary:
-        "bg-brand text-white hover:bg-brand-hover border border-transparent",
-      secondary:
-        "bg-surface-elevated text-ink hover:bg-surface-subtle border border-border",
-      outline:
-        "bg-transparent text-ink hover:bg-surface-elevated border border-border-strong",
-      ghost:
-        "bg-transparent text-ink-secondary hover:text-ink hover:bg-surface-elevated border border-transparent",
-      danger:
-        "bg-red-600 text-white hover:bg-red-700 border border-transparent",
-    };
-    const sizes = {
-      xs: "h-7 px-2.5 text-xs gap-1.5 rounded",
-      sm: "h-8 px-3 text-xs gap-1.5 rounded-md",
-      md: "h-9 px-3.5 text-[13px] gap-2 rounded-md",
-    };
-    return (
-      <button
-        ref={ref}
-        disabled={disabled || loading}
-        className={cn(
-          "inline-flex items-center justify-center font-medium transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-border-strong disabled:opacity-45 disabled:pointer-events-none whitespace-nowrap",
-          variants[variant],
-          sizes[size],
-          className
-        )}
-        {...props}
-      >
-        {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-        {children}
-      </button>
-    );
-  }
-);
-Button.displayName = "Button";
-
-export function Card({
-  className,
-  children,
-}: {
-  className?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div
-      className={cn(
-        "rounded-lg border border-border bg-surface",
-        className
-      )}
-    >
-      {children}
-    </div>
-  );
-}
-
 /**
- * Quiet text scope indicator — avoids multi-colored pill badge clutter.
- * Only renders a subtle monochrome note for simulated cloud features.
+ * Quiet monochrome scope indicator for simulated cloud features.
  */
 export function ScopeBadge({ mode }: { mode: "real" | "simulated" | "hybrid" }) {
   if (mode !== "simulated") {
@@ -112,31 +55,31 @@ export function ScopeBadge({ mode }: { mode: "real" | "simulated" | "hybrid" }) 
 
 const STATUS_META: Record<
   DropletStatus,
-  { label: string; dot: string; spinning?: boolean }
+  { label: string; dot: string; text: string; spinning?: boolean }
 > = {
-  creating: { label: "Creating", dot: "bg-amber-500", spinning: true },
-  downloading_image: { label: "Downloading Image", dot: "bg-amber-500", spinning: true },
-  provisioning: { label: "Provisioning", dot: "bg-amber-500", spinning: true },
-  booting: { label: "Booting", dot: "bg-amber-500", spinning: true },
-  waiting_for_ssh: { label: "Waiting for SSH", dot: "bg-amber-500", spinning: true },
-  installing_dependencies: { label: "Finalizing Setup", dot: "bg-amber-500", spinning: true },
-  running: { label: "Running", dot: "bg-emerald-500" },
-  stopped: { label: "Stopped", dot: "bg-zinc-500" },
-  rebooting: { label: "Rebooting", dot: "bg-amber-500", spinning: true },
-  error: { label: "Error", dot: "bg-red-500" },
-  destroying: { label: "Destroying", dot: "bg-red-500", spinning: true },
+  creating: { label: "Creating", dot: "bg-amber-400", text: "text-status-warn", spinning: true },
+  downloading_image: { label: "Downloading", dot: "bg-amber-400", text: "text-status-warn", spinning: true },
+  provisioning: { label: "Provisioning", dot: "bg-amber-400", text: "text-status-warn", spinning: true },
+  booting: { label: "Booting", dot: "bg-amber-400", text: "text-status-warn", spinning: true },
+  waiting_for_ssh: { label: "Waiting SSH", dot: "bg-amber-400", text: "text-status-warn", spinning: true },
+  installing_dependencies: { label: "Configuring", dot: "bg-amber-400", text: "text-status-warn", spinning: true },
+  running: { label: "Online", dot: "bg-emerald-500", text: "text-status-ok" },
+  stopped: { label: "Stopped", dot: "bg-zinc-500", text: "text-ink-muted" },
+  rebooting: { label: "Rebooting", dot: "bg-amber-400", text: "text-status-warn", spinning: true },
+  error: { label: "Error", dot: "bg-red-500", text: "text-status-danger" },
+  destroying: { label: "Destroying", dot: "bg-red-500", text: "text-status-danger", spinning: true },
 };
 
 export function DropletStatusBadge({ status }: { status: DropletStatus }) {
-  const meta = STATUS_META[status] ?? STATUS_META.error;
+  const m = STATUS_META[status] ?? STATUS_META.error;
   return (
-    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink">
-      {meta.spinning ? (
-        <Loader2 className="h-3 w-3 animate-spin text-ink-secondary" />
+    <span className={cn("inline-flex items-center gap-1.5 text-xs font-medium", m.text)}>
+      {m.spinning ? (
+        <Loader2 className="h-3 w-3 animate-spin text-status-warn" />
       ) : (
-        <span className={cn("h-2 w-2 rounded-full", meta.dot)} />
+        <span className={cn("h-2 w-2 rounded-full shrink-0", m.dot)} />
       )}
-      {meta.label}
+      {m.label}
     </span>
   );
 }
@@ -148,97 +91,17 @@ export function StatusDot({
   status: "ok" | "warn" | "error" | "idle";
   label: string;
 }) {
-  const color =
-    status === "ok"
-      ? "bg-emerald-500"
-      : status === "warn"
-      ? "bg-amber-500"
-      : status === "error"
-      ? "bg-red-500"
-      : "bg-zinc-500";
+  const map = {
+    ok: { dot: "bg-emerald-500", text: "text-status-ok" },
+    warn: { dot: "bg-amber-400", text: "text-status-warn" },
+    error: { dot: "bg-red-500", text: "text-status-danger" },
+    idle: { dot: "bg-zinc-500", text: "text-ink-muted" },
+  };
   return (
-    <span className="inline-flex items-center gap-1.5 text-xs text-ink">
-      <span className={cn("h-2 w-2 rounded-full", color)} />
+    <span className={cn("inline-flex items-center gap-1.5 text-xs font-medium", map[status].text)}>
+      <span className={cn("h-2 w-2 rounded-full shrink-0", map[status].dot)} />
       {label}
     </span>
-  );
-}
-
-export function ConfirmDialog({
-  open,
-  title,
-  description,
-  confirmLabel = "Confirm",
-  confirmVariant = "danger",
-  confirmWord,
-  onConfirm,
-  onCancel,
-  loading,
-}: {
-  open: boolean;
-  title: string;
-  description: string;
-  confirmLabel?: string;
-  confirmVariant?: "danger" | "primary";
-  confirmWord?: string;
-  onConfirm: () => void;
-  onCancel: () => void;
-  loading?: boolean;
-}) {
-  const [typed, setTyped] = React.useState("");
-
-  React.useEffect(() => {
-    if (!open) setTyped("");
-  }, [open]);
-
-  if (!open) return null;
-  const blocked = confirmWord ? typed.trim() !== confirmWord : false;
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4">
-      <div className="w-full max-w-md rounded-lg border border-border-strong bg-surface p-5 shadow-2xl">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <AlertTriangle className="h-4 w-4 text-red-500 shrink-0" />
-            <h3 className="text-sm font-semibold text-ink">{title}</h3>
-          </div>
-          <button
-            onClick={onCancel}
-            className="rounded p-1 text-ink-muted hover:bg-surface-elevated hover:text-ink"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-        <p className="mt-3 text-xs leading-relaxed text-ink-secondary">{description}</p>
-        {confirmWord && (
-          <div className="mt-4">
-            <label className="block text-xs text-ink-secondary">
-              Type <span className="font-mono font-semibold text-ink">{confirmWord}</span> to confirm:
-            </label>
-            <input
-              value={typed}
-              onChange={(e) => setTyped(e.target.value)}
-              placeholder={confirmWord}
-              className="mt-1.5 w-full rounded-md border border-border bg-canvas px-3 py-1.5 font-mono text-xs text-ink focus:border-border-strong focus:outline-none"
-            />
-          </div>
-        )}
-        <div className="mt-5 flex justify-end gap-2">
-          <Button variant="secondary" size="sm" onClick={onCancel} disabled={loading}>
-            Cancel
-          </Button>
-          <Button
-            variant={confirmVariant}
-            size="sm"
-            onClick={onConfirm}
-            disabled={blocked}
-            loading={loading}
-          >
-            {confirmLabel}
-          </Button>
-        </div>
-      </div>
-    </div>
   );
 }
 
@@ -254,49 +117,117 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border-strong bg-surface px-6 py-12 text-center">
-      <div className="flex h-10 w-10 items-center justify-center rounded-md border border-border bg-surface-elevated text-ink-secondary">
+    <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border-strong bg-surface/60 px-8 py-14 text-center">
+      <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-lg border border-border-strong bg-surface-elevated text-ink-secondary">
         {icon}
       </div>
-      <h3 className="mt-4 text-sm font-semibold text-ink">{title}</h3>
+      <h3 className="text-sm font-semibold text-ink">{title}</h3>
       <p className="mt-1.5 max-w-md text-xs leading-relaxed text-ink-secondary">
         {description}
       </p>
-      {action && <div className="mt-5 flex items-center gap-2.5">{action}</div>}
+      {action && <div className="mt-5">{action}</div>}
     </div>
   );
 }
 
-export function ToastContainer() {
-  const { toasts, dismissToast } = useCloudLabStore();
+export function ConfirmDialog({
+  open,
+  title,
+  description,
+  confirmLabel = "Confirm",
+  confirmWord,
+  confirmTextToMatch,
+  destructive = true,
+  loading = false,
+  onConfirm,
+  onCancel,
+}: {
+  open: boolean;
+  title: string;
+  description: string;
+  confirmLabel?: string;
+  confirmWord?: string;
+  confirmTextToMatch?: string;
+  destructive?: boolean;
+  loading?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const [typed, setTyped] = React.useState("");
+  React.useEffect(() => {
+    if (!open) setTyped("");
+  }, [open]);
+
+  const matchWord = confirmTextToMatch ?? confirmWord;
+  const canConfirm = !matchWord || typed.trim() === matchWord;
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!next && !loading) onCancel(); }}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+
+        {matchWord && (
+          <div className="space-y-1.5">
+            <label className="block text-xs text-ink-secondary">
+              Type <code className="rounded bg-surface-elevated px-1.5 py-0.5 font-mono text-ink">{matchWord}</code> to confirm:
+            </label>
+            <Input
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              placeholder={matchWord}
+              className="font-mono"
+              autoFocus
+            />
+          </div>
+        )}
+
+        <DialogFooter className="pt-2">
+          <Button variant="outline" size="sm" onClick={onCancel} disabled={loading}>
+            Cancel
+          </Button>
+          <Button
+            variant={destructive ? "danger" : "primary"}
+            size="sm"
+            disabled={!canConfirm}
+            loading={loading}
+            onClick={onConfirm}
+          >
+            {confirmLabel}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function ToastViewport() {
+  const toasts = useCloudLabStore((s) => s.toasts);
+  const dismissToast = useCloudLabStore((s) => s.dismissToast);
+
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex w-80 flex-col gap-2">
+    <div className="fixed bottom-4 right-4 z-50 flex w-[360px] flex-col gap-2">
       {toasts.map((t) => {
-        const Icon =
-          t.tone === "success"
-            ? CheckCircle2
-            : t.tone === "error"
-            ? XCircle
-            : t.tone === "warning"
-            ? AlertTriangle
-            : Info;
-        const iconColor =
-          t.tone === "success"
-            ? "text-emerald-500"
-            : t.tone === "error"
-            ? "text-red-500"
-            : t.tone === "warning"
-            ? "text-amber-500"
-            : "text-ink-secondary";
-
+        const icon =
+          t.tone === "success" ? (
+            <CheckCircle2 className="h-4 w-4 text-status-ok shrink-0 mt-0.5" />
+          ) : t.tone === "error" ? (
+            <XCircle className="h-4 w-4 text-status-danger shrink-0 mt-0.5" />
+          ) : t.tone === "warning" ? (
+            <AlertTriangle className="h-4 w-4 text-status-warn shrink-0 mt-0.5" />
+          ) : (
+            <Info className="h-4 w-4 text-brand-text shrink-0 mt-0.5" />
+          );
         return (
           <div
             key={t.id}
-            className="flex items-start gap-2.5 rounded-lg border border-border-strong bg-surface p-3 shadow-xl"
+            className="flex items-start gap-2.5 rounded-lg border border-border-strong bg-popover px-3.5 py-3 shadow-2xl"
           >
-            <Icon className={cn("mt-0.5 h-4 w-4 shrink-0", iconColor)} />
+            {icon}
             <div className="min-w-0 flex-1">
               <div className="text-xs font-semibold text-ink">{t.title}</div>
               {t.description && (
@@ -307,7 +238,7 @@ export function ToastContainer() {
             </div>
             <button
               onClick={() => dismissToast(t.id)}
-              className="rounded p-0.5 text-ink-muted hover:text-ink"
+              className="rounded p-0.5 text-ink-muted hover:bg-surface-subtle hover:text-ink"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -318,15 +249,22 @@ export function ToastContainer() {
   );
 }
 
+export { ToastViewport as ToastContainer };
+
 export function formatBytes(bytes: number): string {
-  if (bytes <= 0) return "0 B";
+  if (!bytes || bytes <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
-  const idx = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-  return `${(bytes / Math.pow(1024, idx)).toFixed(idx >= 2 ? 1 : 0)} ${units[idx]}`;
+  let val = bytes;
+  let i = 0;
+  while (val >= 1024 && i < units.length - 1) {
+    val /= 1024;
+    i++;
+  }
+  return `${val.toFixed(i >= 2 ? 1 : 0)} ${units[i]}`;
 }
 
-export function formatUptime(secs: number | null): string {
-  if (secs === null || secs === undefined) return "Unavailable";
+export function formatUptime(secs: number | null | undefined): string {
+  if (!secs || secs <= 0) return "—";
   const d = Math.floor(secs / 86400);
   const h = Math.floor((secs % 86400) / 3600);
   const m = Math.floor((secs % 3600) / 60);

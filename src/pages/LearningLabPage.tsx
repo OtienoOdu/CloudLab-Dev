@@ -210,7 +210,7 @@ export function LearningLabPage() {
                     >
                       <span className="truncate">{l.title}</span>
                       {completedIds.has(l.id) && (
-                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-status-ok" />
                       )}
                     </button>
                   ))}
@@ -231,7 +231,7 @@ export function LearningLabPage() {
                 <h2 className="mt-1 text-lg font-semibold text-ink">{activeLesson.title}</h2>
               </div>
               {completedIds.has(activeLesson.id) && (
-                <span className="inline-flex items-center gap-1.5 rounded border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-400">
+                <span className="inline-flex items-center gap-1.5 rounded border border-border-strong bg-surface-elevated px-2.5 py-1 text-xs font-medium text-status-ok">
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   Completed
                 </span>
@@ -264,7 +264,7 @@ export function LearningLabPage() {
                 {activeLesson.commands.map((cmd, idx) => (
                   <div
                     key={idx}
-                    className="flex items-center justify-between rounded bg-[#080b10] px-3 py-2 font-mono text-xs text-sky-300"
+                    className="flex items-center justify-between rounded-md border border-border bg-[#0c0c11] px-3 py-2 font-mono text-xs text-[#e4e4ee]"
                   >
                     <code className="overflow-x-auto">{cmd}</code>
                     <button
@@ -304,7 +304,7 @@ export function LearningLabPage() {
             </div>
 
             {showHints && (
-              <div className="rounded-md border border-amber-500/25 bg-amber-500/10 p-3.5 text-xs text-amber-200 space-y-1">
+              <div className="rounded-md border border-border-strong bg-surface-elevated p-3.5 text-xs text-status-warn space-y-1">
                 {activeLesson.hints.map((h, i) => (
                   <p key={i}>• {h}</p>
                 ))}
@@ -335,7 +335,7 @@ export function LearningLabPage() {
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-ink">{c.title}</span>
                   {completedIds.has(c.id) ? (
-                    <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                    <CheckCircle2 className="h-4 w-4 text-status-ok" />
                   ) : (
                     <span className="font-mono text-[10px] text-ink-muted">{c.difficulty}</span>
                   )}
@@ -357,12 +357,12 @@ export function LearningLabPage() {
             </div>
 
             {activeChallenge.supportsFaultInjection && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-rose-500/30 bg-rose-500/10 p-4">
-                <div className="flex items-start gap-2.5 text-xs text-rose-200">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/40 bg-surface-elevated p-4">
+                <div className="flex items-start gap-2.5 text-xs text-ink">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-status-danger" />
                   <div>
-                    <div className="font-semibold">Real Fault Injection</div>
-                    <p className="mt-0.5 text-[11px] text-rose-200/80">
+                    <div className="font-semibold text-status-danger">Real Fault Injection</div>
+                    <p className="mt-0.5 text-[11px] text-ink-secondary">
                       Breaks Nginx config syntax, stops Nginx, blocks port 80 in UFW, and sets index.html to chmod 000 inside your selected Ubuntu VM. Take a Snapshot first if needed!
                     </p>
                   </div>
@@ -409,7 +409,7 @@ export function LearningLabPage() {
             </div>
 
             {showHints && (
-              <div className="rounded-md border border-amber-500/25 bg-amber-500/10 p-3.5 text-xs text-amber-200 space-y-1">
+              <div className="rounded-md border border-border-strong bg-surface-elevated p-3.5 text-xs text-status-warn space-y-1">
                 {activeChallenge.hints.map((h, i) => (
                   <p key={i}>• {h}</p>
                 ))}
@@ -430,8 +430,8 @@ function ValidationBox({ result }: { result: LessonValidationResult }) {
       className={cn(
         "rounded-md border p-4 space-y-2 text-xs",
         result.passed
-          ? "border-emerald-500/30 bg-emerald-500/10"
-          : "border-amber-500/30 bg-amber-500/10"
+          ? "border-border-strong bg-surface-elevated"
+          : "border-border-strong bg-surface-elevated"
       )}
     >
       <div className="font-semibold text-ink">
@@ -440,9 +440,9 @@ function ValidationBox({ result }: { result: LessonValidationResult }) {
       {result.checks.map((c, idx) => (
         <div key={idx} className="flex items-start gap-2">
           {c.passed ? (
-            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-status-ok" />
           ) : (
-            <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+            <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-status-danger" />
           )}
           <div>
             <div className="font-medium text-ink">{c.label}</div>

@@ -716,12 +716,19 @@ export function ProjectsPage() {
           {projects.map((p) => {
             const target = droplets.find((d) => d.id === p.targetDropletId);
             return (
-              <Card key={p.id} className="p-4 space-y-3">
+              <Card
+                key={p.id}
+                onClick={() => navigate(`/projects/${p.id}`)}
+                className="cursor-pointer p-4 space-y-3 hover:border-brand/60"
+              >
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <button
-                      onClick={() => navigate(`/projects/${p.id}`)}
-                      className="font-mono text-sm font-semibold text-ink hover:underline"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        navigate(`/projects/${p.id}`);
+                      }}
+                      className="font-mono text-sm font-semibold text-ink hover:text-brand-text"
                     >
                       {p.name}
                     </button>
@@ -774,7 +781,7 @@ export function ProjectsPage() {
                         })
                       }
                     >
-                      <Trash2 className="h-3.5 w-3.5 text-red-500" />
+                      <Trash2 className="h-3.5 w-3.5 text-status-danger" />
                     </Button>
                   </div>
                 </div>

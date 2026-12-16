@@ -286,7 +286,7 @@ claude mcp add cloudlab -- "${paths.mcpPath}"
         <div>
           <div className="font-semibold text-ink">{activeSnippet.title}</div>
           <p className="mt-0.5 text-ink-secondary">{activeSnippet.fileHint}</p>
-          <pre className="mt-2.5 overflow-x-auto rounded-md bg-[#111111] p-3.5 font-mono text-[11px] text-zinc-200">
+          <pre className="mt-2.5 overflow-x-auto rounded-md border border-border bg-[#0c0c11] p-3.5 font-mono text-[11px] text-[#e4e4ee]">
             {activeSnippet.code}
           </pre>
         </div>
@@ -412,7 +412,7 @@ claude mcp add cloudlab -- "${paths.mcpPath}"
       {/* Security Model */}
       <Card className="p-5 text-xs space-y-2">
         <div className="flex items-center gap-2 font-semibold text-ink">
-          <ShieldCheck className="h-4 w-4 text-emerald-500" />
+          <ShieldCheck className="h-4 w-4 text-status-ok" />
           Security & Public Exposure Guardrails (v0.4.0)
         </div>
         <ul className="list-disc pl-5 space-y-1 text-ink-secondary">

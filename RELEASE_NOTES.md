@@ -1,14 +1,9 @@
-## What's New in CloudLab v1.1.0
+## What's New in CloudLab v1.2.0
 
-### Over-the-Air (OTA) Automatic Updates & Changelog
-- **Automatic GitHub Release Updates**: Checks `OtienoOdu/CloudLab` automatically on launch and every 6 hours via GitHub's zero-rate-limit CDN (`latest.json`).
-- **Cryptographic Ed25519 Verification**: Every OTA package is verified against CloudLab's embedded Ed25519 public key before installation.
-- **Background Auto-Download & Live Changelog**: Streams verified updates in the background with a non-intrusive header indicator, live progress bar, full rendered release changelog, active-task safety guard, and passive NSIS upgrade (`/P /UPDATE /R`) that preserves your CLI/MCP component selections while keeping running Ubuntu VMs & tunnels online.
-
-### Multi-Registrar Domains & Zero-Cloudflare Tunnels
-- **Works with Any Domain Registrar**: Connect domains bought from **Namecheap, GoDaddy, Porkbun, Hostinger, DigitalOcean DNS, AWS Route 53, Squarespace**, or any other registrar.
-- **Native Multi-Registrar DNS APIs**: Full DNS record CRUD (`A`, `AAAA`, `CNAME`, `TXT`) for **Porkbun**, **DigitalOcean DNS**, and **GoDaddy** (with DPAPI-encrypted credentials) alongside Cloudflare.
-- **Registrar-Specific Manual DNS & NS-Switch Wizard**: Generates exact copyable DNS rows for every mapped hostname (`@`, `staging`, `api`) plus a 2-minute Nameserver delegation guide for keeping billing at your registrar while using free Cloudflare Tunnel.
-- **Zero-Cloudflare Public Tunnels**: Run **Tailscale Funnel**, **ngrok** (custom CNAME or free URL), **Pinggy** (zero-install SSH HTTPS), or a **Self-Hosted SSH Relay VPS** directly inside your Ubuntu Droplet as persistent systemd services.
-- **Local Custom Domains & Automated Let's Encrypt SSL**: Instant offline `.nip.io` / local-hosts Nginx virtual hosts, plus one-click validated **Nginx + Certbot (`certbot --nginx`)** HTTPS certificates for public IP / remote servers.
-- **28 MCP Tools & Upgraded CLI**: Added `cloudlab_dns_provider_records`, `cloudlab_manual_dns_guide`, `cloudlab_provision_nginx_ssl`, and `cloudlab_setup_external_tunnel` plus matching `cloudlab-cli` commands.
+### Complete Railway-Inspired UI Overhaul (shadcn/ui + TanStack Table + cmdk)
+- **Railway Obsidian & Daylight Color System**: Redesigned dark (`#0f0f14` obsidian canvas, subtle architectural dot-grid backdrop, `#15151c` surfaces, crisp violet `#7c3aed` / `#a78bfa` accents) and light themes engineered for WCAG AA/AAA readability across all 18 screens.
+- **Full shadcn/ui Component Kit (Radix UI)**: Upgraded dialogs, dropdown action menus, tabs, switches, progress meters, and tooltips with full keyboard accessibility and zero low-contrast pastel warnings.
+- **TanStack Table v8 Data Tables**: Sortable, searchable, paginated resource tables across **Overview**, **Droplets** (with clean dropdown row menus), **Domains**, and **Activity & Audit Log**.
+- **Global `Ctrl+K` Command Palette (`cmdk`)**: Jump instantaneously to any Droplet, launch an SSH Terminal, navigate to any view, sync VMs, check OTA updates, toggle Ask AI, or switch themes from anywhere in CloudLab.
+- **Official CloudLab Cloud Icon**: High-resolution multi-size Windows `.ico`, desktop window icon, taskbar icon, installer icon, and web favicon matching CloudLab's in-app brand identity.
+- **Support CloudLab (Settings)**: Added an optional donation card in **Settings** with predefined USD presets (`$5`–`$100`) and a custom amount adjuster for users who wish to support ongoing open-source development.

@@ -13,6 +13,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { Button, Card, ScopeBadge, cn } from "@/components/ui/primitives";
+import { Switch } from "@/components/ui/switch";
 import { DROPLET_PLANS, SIMULATED_REGIONS } from "@/data/catalog";
 import { useCloudLabStore } from "@/stores/useCloudLabStore";
 import { api, formatApiError, isTauriRuntime } from "@/lib/tauri";
@@ -192,7 +193,7 @@ export function CreateDropletPage() {
                 className="mt-2.5 w-full max-w-md rounded-md border border-border bg-canvas px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none"
               />
               {!hostnameValid && (
-                <p className="mt-1.5 text-[11px] text-rose-400">
+                <p className="mt-1.5 text-[11px] text-status-danger">
                   Use 2–63 lowercase letters, numbers, and hyphens (cannot start or end with a hyphen).
                 </p>
               )}
@@ -258,7 +259,7 @@ export function CreateDropletPage() {
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-semibold text-ink">{img.name}</span>
                       {isCached ? (
-                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400">
+                        <span className="rounded border border-border-strong bg-surface-elevated px-1.5 py-0.5 text-[10px] font-medium text-status-ok">
                           Cached
                         </span>
                       ) : (
@@ -274,20 +275,15 @@ export function CreateDropletPage() {
                 );
               })}
             </div>
-            <label className="flex items-start gap-2.5 rounded-md border border-border bg-surface-elevated/30 p-3.5 text-xs cursor-pointer">
-              <input
-                type="checkbox"
-                checked={preinstallDocker}
-                onChange={(e) => setPreinstallDocker(e.target.checked)}
-                className="mt-0.5 rounded border-border"
-              />
+            <div className="flex items-start justify-between gap-4 rounded-md border border-border bg-surface-elevated/40 p-3.5 text-xs">
               <div>
                 <div className="font-medium text-ink">Pre-install Docker Engine &amp; Compose on first boot</div>
                 <div className="mt-0.5 text-[11px] text-ink-secondary">
-                  Installs signed Ubuntu <code className="font-mono">docker.io</code> + <code className="font-mono">docker-compose-v2</code> during cloud-init so Docker stacks deploy immediately (adds ~60s to first boot).
+                  Installs signed Ubuntu <code className="font-mono text-ink">docker.io</code> + <code className="font-mono text-ink">docker-compose-v2</code> during cloud-init so Docker stacks deploy immediately (adds ~60s to first boot).
                 </div>
               </div>
-            </label>
+              <Switch checked={preinstallDocker} onCheckedChange={setPreinstallDocker} />
+            </div>
             <div className="rounded-md border border-dashed border-border px-3.5 py-2.5 text-[11px] text-ink-muted">
               Architecture note: OS image registry supports adding Debian, AlmaLinux, Rocky, and Fedora cloud images in future releases without changing the provisioning pipeline.
             </div>
@@ -320,7 +316,7 @@ export function CreateDropletPage() {
                 >
                   <div className="flex items-baseline justify-between">
                     <span className="text-xs font-semibold text-ink">{p.name}</span>
-                    <span className="font-mono text-[11px] text-indigo-400">
+                    <span className="font-mono text-[11px] text-brand-text">
                       ${p.simulatedMonthlyCost}/mo
                     </span>
                   </div>
@@ -362,7 +358,7 @@ export function CreateDropletPage() {
                       setPlanId("custom");
                       setVcpus(Number(e.target.value));
                     }}
-                    className="mt-2 w-full accent-sky-500"
+                    className="mt-2 w-full accent-violet-500"
                   />
                 </div>
                 <div>
@@ -380,7 +376,7 @@ export function CreateDropletPage() {
                       setPlanId("custom");
                       setRamMb(Number(e.target.value));
                     }}
-                    className="mt-2 w-full accent-sky-500"
+                    className="mt-2 w-full accent-violet-500"
                   />
                 </div>
                 <div>
@@ -398,14 +394,14 @@ export function CreateDropletPage() {
                       setPlanId("custom");
                       setDiskGb(Number(e.target.value));
                     }}
-                    className="mt-2 w-full accent-sky-500"
+                    className="mt-2 w-full accent-violet-500"
                   />
                 </div>
               </div>
             </div>
 
             {validation && validation.errors.length > 0 && (
-              <div className="space-y-1 rounded-md border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+              <div className="space-y-1 rounded-md border border-destructive/40 bg-surface-elevated p-3 text-xs text-status-danger">
                 <div className="flex items-center gap-2 font-semibold">
                   <ShieldAlert className="h-4 w-4" />
                   Allocation Blocked for Host Safety
@@ -417,7 +413,7 @@ export function CreateDropletPage() {
             )}
 
             {validation && validation.warnings.length > 0 && (
-              <div className="space-y-1 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300">
+              <div className="space-y-1 rounded-md border border-border-strong bg-surface-elevated p-3 text-xs text-status-warn">
                 <div className="flex items-center gap-2 font-semibold">
                   <AlertTriangle className="h-4 w-4" />
                   Host Stability Advisory
@@ -630,7 +626,7 @@ export function CreateDropletPage() {
                     className="col-span-2"
                     onClick={() => setCustomPorts((p) => p.filter((_, i) => i !== idx))}
                   >
-                    <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                    <Trash2 className="h-3.5 w-3.5 text-status-danger" />
                   </Button>
                 </div>
               ))}
@@ -663,8 +659,8 @@ export function CreateDropletPage() {
               </div>
             </div>
 
-            <div className="flex items-start gap-2 rounded-md border border-indigo-500/25 bg-indigo-500/10 p-3 text-[11px] text-indigo-300">
-              <Network className="mt-0.5 h-4 w-4 shrink-0" />
+            <div className="flex items-start gap-2 rounded-md border border-border-strong bg-surface-elevated p-3 text-[11px] text-ink-secondary">
+              <Network className="mt-0.5 h-4 w-4 shrink-0 text-brand-text" />
               <span>
                 CloudLab assigns a simulated public IPv4 (RFC 5737 test range) for educational dashboards. Real connections from Windows always use <code className="font-mono">localhost:&lt;forwarded-port&gt;</code>.
               </span>
@@ -714,8 +710,8 @@ export function CreateDropletPage() {
               />
             </div>
 
-            <div className="flex items-start gap-2.5 rounded-md border border-emerald-500/25 bg-emerald-500/10 p-3 text-xs text-emerald-300">
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+            <div className="flex items-start gap-2.5 rounded-md border border-border-strong bg-surface-elevated p-3 text-xs text-ink-secondary">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-status-ok" />
               <span>
                 Droplet status will advance through Image Verification → Disk Clone → Cloud-Init → Booting → Waiting for SSH, and will only become <strong>Running</strong> once real SSH authentication succeeds.
               </span>

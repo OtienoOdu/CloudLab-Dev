@@ -564,7 +564,7 @@ export function ProjectDetailPage() {
           {serviceOutput && (
             <Card className="p-4">
               <div className="mb-2 text-xs font-semibold text-ink">Live Ubuntu Service Output</div>
-              <pre className="max-h-72 overflow-auto rounded bg-[#111111] p-3 font-mono text-[11px] text-zinc-300">
+              <pre className="max-h-72 overflow-auto rounded bg-[#0c0c11] p-3 font-mono text-[11px] text-[#e4e4ee] border border-border">
                 {serviceOutput}
               </pre>
             </Card>
@@ -610,7 +610,7 @@ export function ProjectDetailPage() {
             <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink">
               Live Pipeline Stream
             </div>
-            <div className="h-80 overflow-y-auto rounded bg-[#111111] p-3 font-mono text-[11px] text-zinc-300 space-y-1">
+            <div className="h-80 overflow-y-auto rounded bg-[#0c0c11] p-3 font-mono text-[11px] text-[#e4e4ee] border border-border space-y-1">
               {liveLogs.length === 0 ? (
                 <div className="text-zinc-500">Click Deploy / Redeploy to stream transfer, install, build, Nginx, and health check logs.</div>
               ) : (
@@ -853,7 +853,7 @@ export function ProjectDetailPage() {
             <div className="rounded border border-border-strong bg-canvas p-3 space-y-2">
               <div className="flex items-center gap-2 font-semibold">
                 {nginxResult.applied ? (
-                  <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                  <CheckCircle2 className="h-4 w-4 text-status-ok" />
                 ) : (
                   <XCircle className="h-4 w-4 text-red-500" />
                 )}
@@ -865,7 +865,7 @@ export function ProjectDetailPage() {
                     : "Validation failed"}
                 </span>
               </div>
-              <pre className="max-h-40 overflow-auto rounded bg-[#111111] p-2 font-mono text-[11px] text-zinc-300">
+              <pre className="max-h-40 overflow-auto rounded bg-[#0c0c11] p-2 font-mono text-[11px] text-[#e4e4ee] border border-border">
                 {nginxResult.testOutput}
               </pre>
             </div>
@@ -960,9 +960,9 @@ export function ProjectDetailPage() {
                 {preflight.checks.map((c) => (
                   <div key={c.id} className="flex items-start gap-2.5 p-3">
                     {c.status === "pass" ? (
-                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
+                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-status-ok" />
                     ) : c.status === "warn" ? (
-                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-status-warn" />
                     ) : (
                       <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-500" />
                     )}
@@ -992,7 +992,7 @@ export function ProjectDetailPage() {
                   Copy Script
                 </Button>
               </div>
-              <pre className="max-h-72 overflow-auto rounded bg-[#111111] p-3 font-mono text-[11px] text-zinc-300">
+              <pre className="max-h-72 overflow-auto rounded bg-[#0c0c11] p-3 font-mono text-[11px] text-[#e4e4ee] border border-border">
                 {doExportScript}
               </pre>
             </Card>
@@ -1084,7 +1084,7 @@ export function ProjectDetailPage() {
               Copy Logs
             </Button>
           </div>
-          <div className="h-96 overflow-y-auto rounded bg-[#111111] p-3 font-mono text-[11px] text-zinc-300 space-y-1">
+          <div className="h-96 overflow-y-auto rounded bg-[#0c0c11] p-3 font-mono text-[11px] text-[#e4e4ee] border border-border space-y-1">
             {liveLogs.length === 0 ? (
               <div className="text-zinc-500">No log lines buffered for the selected deployment.</div>
             ) : (

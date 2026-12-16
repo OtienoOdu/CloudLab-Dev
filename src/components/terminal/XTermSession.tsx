@@ -80,18 +80,18 @@ export function XTermSession({
       lineHeight: 1.25,
       scrollback: 5000,
       theme: {
-        background: "#111111",
-        foreground: "#f4f4f5",
-        cursor: "#f4f4f5",
-        selectionBackground: "rgba(255, 255, 255, 0.2)",
-        black: "#18181b",
-        red: "#ef4444",
-        green: "#22c55e",
-        yellow: "#eab308",
-        blue: "#3b82f6",
-        magenta: "#a855f7",
-        cyan: "#06b6d4",
-        white: "#f4f4f5",
+        background: "#0c0c11",
+        foreground: "#f3f3f7",
+        cursor: "#a78bfa",
+        selectionBackground: "rgba(139, 92, 246, 0.28)",
+        black: "#15151c",
+        red: "#f87171",
+        green: "#4ade80",
+        yellow: "#fbbf24",
+        blue: "#60a5fa",
+        magenta: "#c084fc",
+        cyan: "#22d3ee",
+        white: "#f3f3f7",
       },
     });
     const fit = new FitAddon();
@@ -208,10 +208,10 @@ export function XTermSession({
           <span
             className={
               connStatus === "connected"
-                ? "h-2 w-2 rounded-full bg-emerald-400"
+                ? "h-2 w-2 rounded-full bg-emerald-500"
                 : connStatus === "connecting"
                 ? "h-2 w-2 animate-pulse rounded-full bg-amber-400"
-                : "h-2 w-2 rounded-full bg-rose-400"
+                : "h-2 w-2 rounded-full bg-red-500"
             }
           />
           <span className="text-ink">
@@ -235,7 +235,7 @@ export function XTermSession({
       </div>
 
       {/* Real xterm.js mount */}
-      <div ref={containerRef} className="min-h-0 flex-1 bg-[#111111] p-2" />
+      <div ref={containerRef} className="min-h-0 flex-1 bg-[#0c0c11] p-2" />
     </div>
   );
 }

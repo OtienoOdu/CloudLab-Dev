@@ -1,11 +1,12 @@
 import React from "react";
 import { useNavigate } from "react-router-dom";
+import type { ColumnDef } from "@tanstack/react-table";
 import {
   ExternalLink,
+  MoreHorizontal,
   Play,
   Plus,
   RotateCw,
-  Search,
   Server,
   Square,
   Terminal,
@@ -13,12 +14,18 @@ import {
 } from "lucide-react";
 import {
   Button,
-  Card,
   ConfirmDialog,
   DropletStatusBadge,
   EmptyState,
-  ScopeBadge,
 } from "@/components/ui/primitives";
+import { DataTable } from "@/components/ui/data-table";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { useCloudLabStore } from "@/stores/useCloudLabStore";
 import { api, formatApiError } from "@/lib/tauri";
 import type { Droplet } from "@/types/cloudlab";
@@ -26,37 +33,40 @@ import type { Droplet } from "@/types/cloudlab";
 export function DropletsPage() {
   const navigate = useNavigate();
   const { droplets, refreshDroplets, openTerminalTab, pushToast } = useCloudLabStore();
-  const [query, setQuery] = React.useState("");
   const [busyId, setBusyId] = React.useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = React.useState<Droplet | null>(null);
 
-  const filtered = droplets.filter(
-    (d) =>
-      d.name.toLowerCase().includes(query.toLowerCase()) ||
-      d.region.toLowerCase().includes(query.toLowerCase()) ||
-      d.osLabel.toLowerCase().includes(query.toLowerCase())
-  );
-
-  const runAction = async (droplet: Droplet, action: "start" | "stop" | "reboot") => {
-    setBusyId(droplet.id);
-    try {
-      if (action === "start") {
-        await api.startDroplet(droplet.id);
-        pushToast({ title: `Starting ${droplet.name}`, description: "Waiting for SSH readiness...", tone: "info" });
-      } else if (action === "stop") {
-        await api.stopDroplet(droplet.id, false);
-        pushToast({ title: `Stopped ${droplet.name}`, tone: "success" });
-      } else {
-        await api.rebootDroplet(droplet.id);
-        pushToast({ title: `Rebooting ${droplet.name}`, tone: "info" });
+  const runAction = React.useCallback(
+    async (droplet: Droplet, action: "start" | "stop" | "reboot") => {
+      setBusyId(droplet.id);
+      try {
+        if (action === "start") {
+          await api.startDroplet(droplet.id);
+          pushToast({
+            title: `Starting ${droplet.name}`,
+            description: "Waiting for SSH readiness...",
+            tone: "info",
+          });
+        } else if (action === "stop") {
+          await api.stopDroplet(droplet.id, false);
+          pushToast({ title: `Stopped ${droplet.name}`, tone: "success" });
+        } else {
+          await api.rebootDroplet(droplet.id);
+          pushToast({ title: `Rebooting ${droplet.name}`, tone: "info" });
+        }
+        await refreshDroplets(false);
+      } catch (err) {
+        pushToast({
+          title: "VM lifecycle action failed",
+          description: formatApiError(err),
+          tone: "error",
+        });
+      } finally {
+        setBusyId(null);
       }
-      await refreshDroplets(false);
-    } catch (err) {
-      pushToast({ title: "VM lifecycle action failed", description: formatApiError(err), tone: "error" });
-    } finally {
-      setBusyId(null);
-    }
-  };
+    },
+    [pushToast, refreshDroplets]
+  );
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
@@ -77,173 +87,223 @@ export function DropletsPage() {
     }
   };
 
+  const columns = React.useMemo<ColumnDef<Droplet>[]>(
+    () => [
+      {
+        accessorKey: "name",
+        header: "Hostname",
+        cell: ({ row }) => {
+          const d = row.original;
+          return (
+            <div>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  navigate(`/droplets/${d.id}`);
+                }}
+                className="font-mono font-semibold text-ink hover:text-brand-text"
+              >
+                {d.name}
+              </button>
+              <div className="mt-0.5 font-mono text-[10px] text-ink-muted">{d.vboxName}</div>
+            </div>
+          );
+        },
+      },
+      {
+        accessorKey: "osLabel",
+        header: "Operating System",
+        cell: ({ row }) => (
+          <span className="text-ink-secondary">{row.original.osLabel}</span>
+        ),
+      },
+      {
+        accessorKey: "region",
+        header: "Region (Sim)",
+        cell: ({ row }) => (
+          <span className="font-mono text-[11px] uppercase text-ink-secondary">
+            {row.original.region}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "status",
+        header: "Status",
+        cell: ({ row }) => {
+          const d = row.original;
+          return (
+            <div>
+              <DropletStatusBadge status={d.status} />
+              {d.statusMessage && d.status !== "running" && (
+                <div className="mt-0.5 max-w-[180px] truncate text-[10px] text-ink-muted">
+                  {d.statusMessage}
+                </div>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        accessorKey: "ramMb",
+        header: "Compute & Disk",
+        cell: ({ row }) => {
+          const d = row.original;
+          return (
+            <span className="font-mono text-[11px] text-ink-secondary tabular-nums">
+              {d.vcpus} vCPU · {(d.ramMb / 1024).toFixed(1)} GB · {d.diskGb} GB
+            </span>
+          );
+        },
+      },
+      {
+        accessorKey: "sshPort",
+        header: "Endpoints",
+        cell: ({ row }) => {
+          const d = row.original;
+          return (
+            <div className="font-mono text-[11px] tabular-nums">
+              <div className="text-ink">
+                SSH :{d.sshPort} · HTTP :{d.httpPort}
+              </div>
+              <div className="text-[10px] text-ink-muted">sim {d.simulatedPublicIp}</div>
+            </div>
+          );
+        },
+      },
+      {
+        id: "actions",
+        header: () => <div className="text-right">Actions</div>,
+        enableSorting: false,
+        cell: ({ row }) => {
+          const d = row.original;
+          return (
+            <div
+              className="flex items-center justify-end gap-1"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {d.status === "running" && (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => {
+                    openTerminalTab(d);
+                    navigate("/terminal");
+                  }}
+                  title="Open SSH Terminal"
+                >
+                  <Terminal className="h-3.5 w-3.5 text-brand-text" />
+                </Button>
+              )}
+              {d.status === "stopped" && (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  loading={busyId === d.id}
+                  onClick={() => void runAction(d, "start")}
+                  title="Start VM"
+                >
+                  <Play className="h-3.5 w-3.5 text-status-ok" />
+                </Button>
+              )}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="xs" title="More actions">
+                    <MoreHorizontal className="h-4 w-4 text-ink-secondary" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onClick={() => navigate(`/droplets/${d.id}`)}>
+                    <Server className="h-3.5 w-3.5 text-ink-muted" />
+                    Manage Droplet
+                  </DropdownMenuItem>
+                  {d.status === "running" && (
+                    <>
+                      <DropdownMenuItem
+                        onClick={() => {
+                          openTerminalTab(d);
+                          navigate("/terminal");
+                        }}
+                      >
+                        <Terminal className="h-3.5 w-3.5 text-brand-text" />
+                        Open SSH Terminal
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() =>
+                          void api.openExternalUrl(`http://localhost:${d.httpPort}`)
+                        }
+                      >
+                        <ExternalLink className="h-3.5 w-3.5 text-ink-muted" />
+                        Open HTTP (:{d.httpPort})
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onClick={() => void runAction(d, "reboot")}>
+                        <RotateCw className="h-3.5 w-3.5 text-ink-muted" />
+                        Reboot VM
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => void runAction(d, "stop")}>
+                        <Square className="h-3.5 w-3.5 text-status-warn" />
+                        Shut Down VM
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                  {d.status === "stopped" && (
+                    <DropdownMenuItem onClick={() => void runAction(d, "start")}>
+                      <Play className="h-3.5 w-3.5 text-status-ok" />
+                      Start VM
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onClick={() => setDeleteTarget(d)}
+                    className="text-status-danger focus:text-status-danger"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Destroy Droplet
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          );
+        },
+      },
+    ],
+    [busyId, navigate, openTerminalTab, runAction]
+  );
+
   return (
     <div className="mx-auto max-w-7xl space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-xl font-semibold tracking-tight text-ink">Droplets</h1>
-            <ScopeBadge mode="real" />
-          </div>
+          <h1 className="text-xl font-semibold tracking-tight text-ink">Droplets</h1>
           <p className="mt-1 text-xs text-ink-secondary">
             Manage real Ubuntu Server virtual machines running locally inside Oracle VirtualBox.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-ink-muted" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter droplets..."
-              className="h-8 w-56 rounded-md border border-border bg-surface pl-8 pr-3 text-xs text-ink focus:border-brand focus:outline-none"
-            />
-          </div>
-          <Button variant="primary" size="sm" onClick={() => navigate("/droplets/new")}>
-            <Plus className="h-3.5 w-3.5" />
-            Create Droplet
-          </Button>
-        </div>
+        <Button variant="primary" size="sm" onClick={() => navigate("/droplets/new")}>
+          <Plus className="h-3.5 w-3.5" />
+          New Droplet
+        </Button>
       </div>
 
-      {filtered.length === 0 ? (
+      {droplets.length === 0 ? (
         <EmptyState
           icon={<Server className="h-5 w-5" />}
-          title={droplets.length === 0 ? "No Droplets yet" : "No matching Droplets"}
-          description={
-            droplets.length === 0
-              ? "Spin up an automated Ubuntu 24.04 LTS Droplet in VirtualBox with SSH keys and localhost port forwarding ready out of the box."
-              : "Try clearing your search query."
-          }
+          title="No Droplets yet"
+          description="Spin up an automated Ubuntu 24.04 LTS Droplet in VirtualBox with SSH keys and localhost port forwarding ready out of the box."
           action={
-            droplets.length === 0 ? (
-              <Button variant="primary" size="sm" onClick={() => navigate("/droplets/new")}>
-                <Plus className="h-3.5 w-3.5" />
-                Create Droplet
-              </Button>
-            ) : undefined
+            <Button variant="primary" size="sm" onClick={() => navigate("/droplets/new")}>
+              <Plus className="h-3.5 w-3.5" />
+              Create Droplet
+            </Button>
           }
         />
       ) : (
-        <Card className="overflow-hidden">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-border bg-surface-elevated/40 text-[11px] font-medium text-ink-muted">
-                <th className="px-4 py-2.5">Hostname</th>
-                <th className="px-3 py-2.5">Operating System</th>
-                <th className="px-3 py-2.5">Region (Sim)</th>
-                <th className="px-3 py-2.5">Status</th>
-                <th className="px-3 py-2.5">Compute & Disk</th>
-                <th className="px-3 py-2.5">Access Endpoints</th>
-                <th className="px-4 py-2.5 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {filtered.map((d) => (
-                <tr key={d.id} className="hover:bg-surface-elevated/40 transition-colors">
-                  <td className="px-4 py-3">
-                    <button
-                      onClick={() => navigate(`/droplets/${d.id}`)}
-                      className="font-mono font-semibold text-ink hover:text-brand"
-                    >
-                      {d.name}
-                    </button>
-                    <div className="mt-0.5 font-mono text-[10px] text-ink-muted">{d.vboxName}</div>
-                  </td>
-                  <td className="px-3 py-3 text-ink-secondary">{d.osLabel}</td>
-                  <td className="px-3 py-3">
-                    <span className="font-mono text-[11px] uppercase text-ink-secondary">
-                      {d.region}
-                    </span>
-                  </td>
-                  <td className="px-3 py-3">
-                    <DropletStatusBadge status={d.status} />
-                    {d.statusMessage && d.status !== "running" && (
-                      <div className="mt-1 max-w-[180px] truncate text-[10px] text-ink-muted">
-                        {d.statusMessage}
-                      </div>
-                    )}
-                  </td>
-                  <td className="px-3 py-3 font-mono text-[11px] text-ink-secondary tabular-nums">
-                    {d.vcpus} vCPU · {(d.ramMb / 1024).toFixed(1)} GB · {d.diskGb} GB
-                  </td>
-                  <td className="px-3 py-3 font-mono text-[11px] tabular-nums">
-                    <div className="text-ink">
-                      SSH :{d.sshPort} · HTTP :{d.httpPort}
-                    </div>
-                    <div className="text-[10px] text-ink-muted">
-                      sim {d.simulatedPublicIp}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center justify-end gap-1">
-                      {d.status === "stopped" && (
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          loading={busyId === d.id}
-                          onClick={() => void runAction(d, "start")}
-                          title="Start"
-                        >
-                          <Play className="h-3.5 w-3.5 text-emerald-400" />
-                        </Button>
-                      )}
-                      {d.status === "running" && (
-                        <>
-                          <Button
-                            variant="ghost"
-                            size="xs"
-                            onClick={() => {
-                              openTerminalTab(d);
-                              navigate("/terminal");
-                            }}
-                            title="SSH Terminal"
-                          >
-                            <Terminal className="h-3.5 w-3.5 text-brand" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="xs"
-                            onClick={() => void api.openExternalUrl(`http://localhost:${d.httpPort}`)}
-                            title={`Open http://localhost:${d.httpPort}`}
-                          >
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="xs"
-                            loading={busyId === d.id}
-                            onClick={() => void runAction(d, "reboot")}
-                            title="Reboot"
-                          >
-                            <RotateCw className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="xs"
-                            loading={busyId === d.id}
-                            onClick={() => void runAction(d, "stop")}
-                            title="Stop"
-                          >
-                            <Square className="h-3 w-3 text-amber-400" />
-                          </Button>
-                        </>
-                      )}
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => setDeleteTarget(d)}
-                        title="Destroy Droplet"
-                      >
-                        <Trash2 className="h-3.5 w-3.5 text-rose-400" />
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
+        <DataTable
+          columns={columns}
+          data={droplets}
+          searchPlaceholder="Filter droplets by name, OS, region, status..."
+          onRowClick={(d) => navigate(`/droplets/${d.id}`)}
+        />
       )}
 
       <ConfirmDialog

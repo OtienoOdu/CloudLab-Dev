@@ -81,9 +81,9 @@ export function NetworkingPage() {
             Real VirtualBox NAT port forwarding & local network topology paired with clearly marked simulated cloud services.
           </p>
         </div>
-        <div className="rounded-md border border-indigo-500/25 bg-indigo-500/10 px-3 py-1.5 text-xs">
-          <span className="text-indigo-300">Simulated Monthly Bill: </span>
-          <span className="font-mono font-semibold text-indigo-200">
+        <div className="rounded-md border border-border-strong bg-surface-elevated px-3 py-1.5 text-xs">
+          <span className="text-ink-secondary">Simulated Monthly Bill: </span>
+          <span className="font-mono font-semibold text-brand-text">
             ${simCloudTotal.toFixed(2)}/mo
           </span>
           <span className="ml-2 text-[10px] text-ink-muted">(Actual Cost: $0.00)</span>
@@ -135,12 +135,12 @@ export function NetworkingPage() {
                     <Server className="h-3.5 w-3.5 text-brand" />
                     <span className="font-mono font-semibold text-ink">{d.name}</span>
                     {d.hostOnlyEnabled && (
-                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-400">
+                      <span className="rounded border border-border bg-surface-elevated px-1.5 py-0.5 text-[10px] text-status-ok">
                         Host-Only
                       </span>
                     )}
                     {d.internalNetwork && (
-                      <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-400">
+                      <span className="rounded border border-border bg-surface-elevated px-1.5 py-0.5 font-mono text-[10px] text-brand-text">
                         intnet:{d.internalNetwork}
                       </span>
                     )}
@@ -166,13 +166,13 @@ export function NetworkingPage() {
       <Card className="p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Globe className="h-4 w-4 text-indigo-400" />
+            <Globe className="h-4 w-4 text-brand-text" />
             <h2 className="text-xs font-semibold uppercase tracking-wider text-ink">
               Simulated Cloud Infrastructure & Pricing Lab
             </h2>
             <ScopeBadge mode="simulated" />
           </div>
-          <span className="text-[11px] text-indigo-300">
+          <span className="text-[11px] text-ink-muted">
             Educational simulation only — no public cloud resources are provisioned.
           </span>
         </div>
@@ -185,7 +185,7 @@ export function NetworkingPage() {
               className={cn(
                 "rounded-md border px-3 py-1.5 text-xs font-medium transition-colors",
                 activeKind === k.id
-                  ? "border-indigo-500/50 bg-indigo-500/15 text-indigo-300"
+                  ? "border-brand bg-brand-subtle text-ink"
                   : "border-border text-ink-secondary hover:text-ink"
               )}
             >
@@ -253,7 +253,7 @@ export function NetworkingPage() {
               <div key={item.id} className="flex items-center justify-between py-2.5 text-xs">
                 <div>
                   <span className="font-mono font-semibold text-ink">{item.name}</span>
-                  <span className="ml-2 rounded bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] uppercase text-indigo-300">
+                  <span className="ml-2 rounded border border-border bg-surface-elevated px-1.5 py-0.5 font-mono text-[10px] uppercase text-ink-secondary">
                     {item.region} · SIMULATED
                   </span>
                   <div className="mt-0.5 font-mono text-[11px] text-ink-muted">
@@ -267,7 +267,7 @@ export function NetworkingPage() {
                     void api.deleteSimulatedResource(item.id).then(() => loadSim())
                   }
                 >
-                  <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                  <Trash2 className="h-3.5 w-3.5 text-status-danger" />
                 </Button>
               </div>
             ))}

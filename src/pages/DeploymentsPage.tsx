@@ -11,6 +11,7 @@ import {
   Card,
   EmptyState,
   ScopeBadge,
+  StatusDot,
   cn,
 } from "@/components/ui/primitives";
 import { useCloudLabStore } from "@/stores/useCloudLabStore";
@@ -306,7 +307,7 @@ export function DeploymentsPage() {
                   <button
                     type="button"
                     onClick={() => setEnvPairs((p) => p.filter((_, i) => i !== idx))}
-                    className="col-span-1 flex items-center justify-center text-ink-muted hover:text-rose-400"
+                    className="col-span-1 flex items-center justify-center text-ink-muted hover:text-status-danger"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -360,18 +361,16 @@ export function DeploymentsPage() {
                         </span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span
-                          className={cn(
-                            "rounded border px-2 py-0.5 text-[10px] font-medium",
+                        <StatusDot
+                          status={
                             dep.status === "running"
-                              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
+                              ? "ok"
                               : dep.status === "failed"
-                              ? "border-rose-500/30 bg-rose-500/10 text-rose-400"
-                              : "border-amber-500/30 bg-amber-500/10 text-amber-400"
-                          )}
-                        >
-                          {dep.status}
-                        </span>
+                              ? "error"
+                              : "warn"
+                          }
+                          label={dep.status}
+                        />
                         {dep.status === "running" && (
                           <Button
                             variant="outline"
@@ -395,7 +394,7 @@ export function DeploymentsPage() {
                               .then(() => refreshDeployments());
                           }}
                         >
-                          <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                          <Trash2 className="h-3.5 w-3.5 text-status-danger" />
                         </Button>
                       </div>
                     </div>
@@ -407,10 +406,10 @@ export function DeploymentsPage() {
                         {dep.branch}
                       </span>
                       <span>·</span>
-                      <span className="text-brand">{dep.healthUrl}</span>
+                      <span className="text-brand-text">{dep.healthUrl}</span>
                     </div>
                     {dep.lastError && (
-                      <div className="mt-1.5 text-[11px] text-rose-400">{dep.lastError}</div>
+                      <div className="mt-1.5 text-[11px] text-status-danger">{dep.lastError}</div>
                     )}
                   </div>
                 ))}
@@ -422,18 +421,18 @@ export function DeploymentsPage() {
             <div className="text-xs font-semibold uppercase tracking-wider text-ink">
               Live Deployment Stream
             </div>
-            <div className="mt-2.5 h-60 overflow-y-auto rounded bg-[#080b10] p-3 font-mono text-[11px] text-slate-300 space-y-1">
+            <div className="mt-2.5 h-60 overflow-y-auto rounded-md border border-border bg-[#0c0c11] p-3 font-mono text-[11px] text-[#e4e4ee] space-y-1">
               {activeLogs.length === 0 ? (
-                <div className="text-slate-500">
+                <div className="text-[#8c8ca4]">
                   Start or select a deployment to inspect real-time clone, dependency install, build, systemd/Docker startup, and health check output.
                 </div>
               ) : (
                 activeLogs.map((l, i) => (
-                  <div key={i} className={l.isError ? "text-rose-400" : "text-slate-200"}>
-                    <span className="text-slate-500">
+                  <div key={i} className={l.isError ? "text-red-400" : "text-[#e4e4ee]"}>
+                    <span className="text-[#8c8ca4]">
                       [{new Date(l.timestamp).toLocaleTimeString()}]
                     </span>{" "}
-                    <span className="text-sky-400">[{l.stage}]</span> {l.line}
+                    <span className="text-[#a78bfa]">[{l.stage}]</span> {l.line}
                   </div>
                 ))
               )}

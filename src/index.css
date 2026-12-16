@@ -3,34 +3,52 @@
 @tailwind utilities;
 
 @layer base {
+  /* Railway-inspired Daylight Theme (WCAG AA/AAA legible contrast) */
   :root {
-    --bg-canvas: #fafafa;
+    --bg-canvas: #f6f6f9;
     --bg-surface: #ffffff;
-    --bg-elevated: #f4f4f5;
-    --bg-subtle: #e4e4e7;
-    --border-default: #e4e4e7;
-    --border-strong: #d4d4d8;
-    --text-primary: #18181b;
-    --text-secondary: #52525b;
-    --text-muted: #71717a;
-    --accent: #2563eb;
-    --accent-hover: #1d4ed8;
-    --accent-subtle: #f4f4f5;
+    --bg-elevated: #efeff5;
+    --bg-subtle: #e4e4ee;
+    --border-default: #dddde8;
+    --border-strong: #c4c4d6;
+    --text-primary: #12121a;
+    --text-secondary: #47475c;
+    --text-muted: #63637a;
+    --accent: #7c3aed;
+    --accent-hover: #6d28d9;
+    --accent-subtle: rgba(124, 58, 237, 0.10);
+    --accent-text: #6d28d9;
+    --accent-ring: #7c3aed;
+    --success-text: #15803d;
+    --warning-text: #b45309;
+    --danger: #dc2626;
+    --danger-hover: #b91c1c;
+    --danger-text: #dc2626;
+    --grid-dot: rgba(18, 18, 26, 0.08);
   }
 
+  /* Railway-inspired Obsidian Charcoal Dark Theme (WCAG AA/AAA legible contrast) */
   .dark {
-    --bg-canvas: #111111;
-    --bg-surface: #18181b;
-    --bg-elevated: #202024;
-    --bg-subtle: #27272a;
-    --border-default: #2a2a2e;
-    --border-strong: #3f3f46;
-    --text-primary: #f4f4f5;
-    --text-secondary: #a1a1aa;
-    --text-muted: #71717a;
-    --accent: #2563eb;
-    --accent-hover: #1d4ed8;
-    --accent-subtle: #27272a;
+    --bg-canvas: #0f0f14;
+    --bg-surface: #15151c;
+    --bg-elevated: #1c1c26;
+    --bg-subtle: #252534;
+    --border-default: #272736;
+    --border-strong: #3b3b52;
+    --text-primary: #f3f3f7;
+    --text-secondary: #b4b4c7;
+    --text-muted: #8c8ca4;
+    --accent: #7c3aed;
+    --accent-hover: #8b5cf6;
+    --accent-subtle: rgba(139, 92, 246, 0.14);
+    --accent-text: #a78bfa;
+    --accent-ring: #8b5cf6;
+    --success-text: #4ade80;
+    --warning-text: #fbbf24;
+    --danger: #dc2626;
+    --danger-hover: #ef4444;
+    --danger-text: #f87171;
+    --grid-dot: rgba(255, 255, 255, 0.055);
   }
 
   * {
@@ -45,7 +63,26 @@
   }
 
   body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  /* Ensure native form controls inherit clean readable Railway colors in both dark & light themes */
+  select,
+  input,
+  textarea {
+    color: var(--text-primary);
+  }
+
+  select option {
+    background-color: var(--bg-elevated);
+    color: var(--text-primary);
+  }
+
+  ::placeholder {
+    color: var(--text-muted);
+    opacity: 0.85;
   }
 
   .tabular-nums {
@@ -53,7 +90,13 @@
   }
 }
 
-/* Subtle native desktop scrollbars */
+/* Subtle Railway architectural dot-grid canvas */
+.bg-railway-grid {
+  background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* Clean desktop scrollbars */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -64,10 +107,25 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(113, 113, 122, 0.35);
+  background: rgba(140, 140, 164, 0.28);
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(113, 113, 122, 0.55);
+  background: rgba(140, 140, 164, 0.48);
+}
+
+/* cmdk crisp selection states */
+[cmdk-group-heading] {
+  padding: 6px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+[cmdk-item][data-selected="true"] {
+  background-color: var(--bg-subtle);
+  color: var(--text-primary);
 }

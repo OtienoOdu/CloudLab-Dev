@@ -189,7 +189,7 @@ export function FirewallsPage() {
                   <tr key={r.number}>
                     <td className="py-1.5 text-ink-muted">{r.number}</td>
                     <td className="py-1.5 text-ink">{r.to}</td>
-                    <td className="py-1.5 text-emerald-400">{r.action}</td>
+                    <td className="py-1.5 text-status-ok">{r.action}</td>
                     <td className="py-1.5 text-ink-secondary">{r.from}</td>
                     <td className="py-1.5 text-right">
                       <Button
@@ -197,7 +197,7 @@ export function FirewallsPage() {
                         size="xs"
                         onClick={() => void runUfwAction("delete", String(r.number))}
                       >
-                        <Trash2 className="h-3 w-3 text-rose-400" />
+                        <Trash2 className="h-3 w-3 text-status-danger" />
                       </Button>
                     </td>
                   </tr>
@@ -205,7 +205,7 @@ export function FirewallsPage() {
               </tbody>
             </table>
           ) : (
-            <pre className="rounded bg-[#080b10] p-3 font-mono text-[11px] text-slate-400 overflow-x-auto">
+            <pre className="rounded-md border border-border bg-[#0c0c11] p-3 font-mono text-[11px] text-[#e4e4ee] overflow-x-auto">
               {ufw?.raw || "Start a Droplet to inspect real UFW firewall rules inside Ubuntu."}
             </pre>
           )}
@@ -284,14 +284,14 @@ export function FirewallsPage() {
                   <div>
                     <div className="font-medium text-ink">
                       {r.name}{" "}
-                      <span className="ml-1 font-mono text-[10px] uppercase text-indigo-400">
+                      <span className="ml-1 font-mono text-[10px] uppercase text-brand-text">
                         {r.direction} · {r.action}
                       </span>
                     </div>
                     <div className="font-mono text-[11px] text-ink-muted">
                       {r.protocol.toUpperCase()} :{r.portRange} from {r.sourceCidr}
                       {r.appliedToUfw && (
-                        <span className="ml-2 text-emerald-400">· Synced to UFW</span>
+                        <span className="ml-2 text-status-ok">· Synced to UFW</span>
                       )}
                     </div>
                   </div>
@@ -323,7 +323,7 @@ export function FirewallsPage() {
                         void api.deleteCloudFirewallRule(r.id).then(() => loadCloudRules())
                       }
                     >
-                      <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                      <Trash2 className="h-3.5 w-3.5 text-status-danger" />
                     </Button>
                   </div>
                 </div>

@@ -320,7 +320,7 @@ export function AiChatPanel({
                         </div>
                       </div>
                       {doneMsg ? (
-                        <div className="mt-2 flex items-center gap-1.5 text-[11px] text-emerald-500">
+                        <div className="mt-2 flex items-center gap-1.5 text-[11px] text-status-ok">
                           <Check className="h-3.5 w-3.5" />
                           <span>{doneMsg}</span>
                         </div>

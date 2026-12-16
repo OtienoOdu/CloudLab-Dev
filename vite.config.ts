@@ -17,6 +17,21 @@ export default defineConfig({
       output: {
         manualChunks: {
           "vendor-react": ["react", "react-dom", "react-router-dom", "zustand"],
+          "vendor-ui": [
+            "@radix-ui/react-dialog",
+            "@radix-ui/react-dropdown-menu",
+            "@radix-ui/react-select",
+            "@radix-ui/react-tabs",
+            "@radix-ui/react-tooltip",
+            "@radix-ui/react-switch",
+            "@radix-ui/react-separator",
+            "@radix-ui/react-slot",
+            "@radix-ui/react-checkbox",
+            "@radix-ui/react-progress",
+            "@tanstack/react-table",
+            "cmdk",
+            "class-variance-authority",
+          ],
           "vendor-charts": ["recharts"],
           "vendor-xterm": ["@xterm/xterm", "@xterm/addon-fit", "@xterm/addon-web-links"],
           "vendor-icons": ["lucide-react"],

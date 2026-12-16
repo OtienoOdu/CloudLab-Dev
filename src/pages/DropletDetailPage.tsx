@@ -421,7 +421,7 @@ export function DropletDetailPage() {
                 size="sm"
                 onClick={() => setConfirmPowerOff(true)}
               >
-                <Power className="h-3.5 w-3.5 text-amber-400" />
+                <Power className="h-3.5 w-3.5 text-status-warn" />
                 Power Off
               </Button>
             </>
@@ -442,14 +442,14 @@ export function DropletDetailPage() {
             </div>
             <span className="font-mono text-[11px] text-ink-muted">{droplet.vboxName}</span>
           </div>
-          <div className="mt-3 max-h-48 overflow-y-auto rounded bg-[#080b10] p-3 font-mono text-[11px] text-slate-300 space-y-1">
+          <div className="mt-3 max-h-48 overflow-y-auto rounded-md border border-border bg-[#0c0c11] p-3 font-mono text-[11px] text-[#e4e4ee] space-y-1">
             {logs.length === 0 ? (
-              <div className="text-slate-500">Waiting for provisioning telemetry...</div>
+              <div className="text-[#8c8ca4]">Waiting for provisioning telemetry...</div>
             ) : (
               logs.map((l, idx) => (
                 <div key={idx}>
-                  <span className="text-slate-500">[{new Date(l.timestamp).toLocaleTimeString()}]</span>{" "}
-                  <span className="text-sky-400">[{l.stage}]</span> {l.message}
+                  <span className="text-[#8c8ca4]">[{new Date(l.timestamp).toLocaleTimeString()}]</span>{" "}
+                  <span className="text-[#a78bfa]">[{l.stage}]</span> {l.message}
                 </div>
               ))
             )}
@@ -622,7 +622,7 @@ export function DropletDetailPage() {
           </div>
 
           {latestMetric && !latestMetric.available ? (
-            <Card className="p-5 text-xs text-amber-300">
+            <Card className="p-5 text-xs text-status-warn">
               Telemetry unavailable ({latestMetric.reason ?? "VM not reachable"}). CloudLab does not display fake zero usage when metrics cannot be collected.
             </Card>
           ) : (
@@ -814,7 +814,7 @@ export function DropletDetailPage() {
                           loading={busyAction === `rm-${pf.name}`}
                           onClick={() => void handleRemovePortForward(pf.name)}
                         >
-                          <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                          <Trash2 className="h-3.5 w-3.5 text-status-danger" />
                         </Button>
                       )}
                     </td>
@@ -889,7 +889,7 @@ export function DropletDetailPage() {
                   Deny
                 </Button>
               </div>
-              <pre className="rounded-md bg-[#080b10] p-3 font-mono text-[11px] text-slate-300 overflow-x-auto">
+              <pre className="rounded-md border border-border bg-[#0c0c11] p-3 font-mono text-[11px] text-[#e4e4ee] overflow-x-auto">
                 {ufw?.raw || "Click Refresh UFW to query `sudo ufw status numbered` inside Ubuntu."}
               </pre>
             </>

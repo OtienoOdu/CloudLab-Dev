@@ -61,7 +61,7 @@ export function SnapshotsPage() {
         </p>
       </div>
 
-      <div className="flex items-start gap-2.5 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300">
+      <div className="flex items-start gap-2.5 rounded-md border border-border-strong bg-surface-elevated p-3 text-xs text-status-warn">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
         <span>
           <strong>Storage Advisory:</strong> Each VirtualBox snapshot creates a differencing disk that grows as Ubuntu writes new blocks. Delete obsolete snapshots to reclaim host disk space.
@@ -177,7 +177,7 @@ export function SnapshotsPage() {
                             )
                         }
                       >
-                        <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                        <Trash2 className="h-3.5 w-3.5 text-status-danger" />
                       </Button>
                     </td>
                   </tr>
