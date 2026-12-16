@@ -54,7 +54,7 @@ const REGISTRARS = [
 ];
 
 export function DomainsPage() {
-  const { droplets, pushToast } = useCloudLabStore();
+  const { droplets, pushToast, aiMutationTick } = useCloudLabStore();
   const runningDroplets = droplets.filter((d) => d.status === "running");
 
   const [tab, setTab] = React.useState<"domains" | "dns" | "tunnels" | "wizard">("domains");
@@ -140,7 +140,7 @@ export function DomainsPage() {
 
   React.useEffect(() => {
     void loadAll();
-  }, [loadAll]);
+  }, [loadAll, aiMutationTick.domains]);
 
   React.useEffect(() => {
     if (!wizDropletId && runningDroplets.length > 0) {

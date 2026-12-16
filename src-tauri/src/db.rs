@@ -1,10 +1,11 @@
 use crate::error::{AppResult, CloudLabError};
 use crate::models::{
-    ActivityEvent, AppSettings, CachedImageInfo, CloudFirewallRule, CloudflareTunnelRecord,
-    DeploymentRecord, DomainRecord, Droplet, DropletStatus, ExternalTunnelRecord,
-    LearningProgressRecord, MetricsSample,
-    PortForward, ProcessInfo, ProjectDeploymentRecord, ProjectEnvVar, ProjectRecord,
-    ProjectServiceConfig, SimulatedResource, SnapshotRecord, SshKeyRecord, VolumeRecord,
+    ActivityEvent, AiMessageRecord, AiPendingAction, AiThreadRecord, AiTokenUsage, AiToolTraceItem,
+    AiVaultCredentialRequest, AppSettings, CachedImageInfo, CloudFirewallRule,
+    CloudflareTunnelRecord, DeploymentRecord, DomainRecord, Droplet, DropletStatus,
+    ExternalTunnelRecord, LearningProgressRecord, MetricsSample, PortForward, ProcessInfo,
+    ProjectDeploymentRecord, ProjectEnvVar, ProjectRecord, ProjectServiceConfig, SimulatedResource,
+    SnapshotRecord, SshKeyRecord, VolumeRecord,
 };
 use crate::platform;
 use chrono::Utc;
@@ -334,6 +335,28 @@ impl Database {
                 hostnames_json TEXT NOT NULL DEFAULT '[]',
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS ai_threads (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS ai_messages (
+                id TEXT PRIMARY KEY,
+                thread_id TEXT NOT NULL REFERENCES ai_threads(id) ON DELETE CASCADE,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                tool_events_json TEXT NOT NULL DEFAULT '[]',
+                pending_actions_json TEXT NOT NULL DEFAULT '[]',
+                vault_request_json TEXT,
+                usage_json TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_ai_messages_thread ON ai_messages(thread_id, created_at ASC);
             "#,
         )?;
         // Backwards-compatible v0.2.1 & v0.4.0 column additions on existing SQLite DBs
@@ -1488,6 +1511,24 @@ impl Database {
         }
     }
 
+    pub fn get_secret_zeroizing(&self, key: &str) -> AppResult<Option<zeroize::Zeroizing<String>>> {
+        let conn = self.conn()?;
+        let stored: Option<String> = conn
+            .query_row("SELECT value FROM secrets_vault WHERE key = ?1", params![key], |r| r.get(0))
+            .optional()?;
+        match stored {
+            Some(s) => Ok(Some(crate::crypto::decrypt_secret_zeroizing(&s)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn get_secret_preview(&self, key: &str) -> AppResult<Option<String>> {
+        match self.get_secret_zeroizing(key)? {
+            Some(sec) => Ok(Some(crate::crypto::mask_secret_preview(&sec))),
+            None => Ok(None),
+        }
+    }
+
     pub fn delete_secret(&self, key: &str) -> AppResult<()> {
         let conn = self.conn()?;
         conn.execute("DELETE FROM secrets_vault WHERE key = ?1", params![key])?;
@@ -2081,6 +2122,195 @@ impl Database {
         conn.execute("DELETE FROM cloudflare_tunnels WHERE droplet_id = ?1", params![droplet_id])?;
         conn.execute("DELETE FROM external_tunnels WHERE droplet_id = ?1", params![droplet_id])?;
         conn.execute("DELETE FROM domains WHERE droplet_id = ?1", params![droplet_id])?;
+        Ok(())
+    }
+
+    // ==================== v1.3 Persistent AI Threads & Messages ====================
+
+    pub fn list_ai_threads(&self) -> AppResult<Vec<AiThreadRecord>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT t.id, t.title, t.provider, t.model,
+                    (SELECT COUNT(*) FROM ai_messages m WHERE m.thread_id = t.id) AS msg_count,
+                    t.created_at, t.updated_at
+             FROM ai_threads t
+             ORDER BY t.updated_at DESC
+             LIMIT 50",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(AiThreadRecord {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                provider: r.get(2)?,
+                model: r.get(3)?,
+                message_count: r.get::<_, i64>(4)? as u32,
+                created_at: r.get(5)?,
+                updated_at: r.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn create_ai_thread(
+        &self,
+        title: &str,
+        provider: &str,
+        model: &str,
+    ) -> AppResult<AiThreadRecord> {
+        let now = Utc::now().to_rfc3339();
+        let rec = AiThreadRecord {
+            id: Uuid::new_v4().to_string(),
+            title: title.trim().chars().take(80).collect::<String>(),
+            provider: provider.to_string(),
+            model: model.to_string(),
+            message_count: 0,
+            created_at: now.clone(),
+            updated_at: now,
+        };
+        let conn = self.conn()?;
+        conn.execute(
+            "INSERT INTO ai_threads (id, title, provider, model, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![rec.id, rec.title, rec.provider, rec.model, rec.created_at, rec.updated_at],
+        )?;
+        Ok(rec)
+    }
+
+    pub fn touch_ai_thread(
+        &self,
+        thread_id: &str,
+        title_if_default: Option<&str>,
+        provider: &str,
+        model: &str,
+    ) -> AppResult<()> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn()?;
+        if let Some(new_title) = title_if_default {
+            let clean: String = new_title.trim().chars().take(72).collect();
+            if !clean.is_empty() {
+                conn.execute(
+                    "UPDATE ai_threads
+                     SET title = CASE WHEN title IN ('New conversation', 'CloudLab AI') THEN ?1 ELSE title END,
+                         provider = ?2,
+                         model = ?3,
+                         updated_at = ?4
+                     WHERE id = ?5",
+                    params![clean, provider, model, now, thread_id],
+                )?;
+                return Ok(());
+            }
+        }
+        conn.execute(
+            "UPDATE ai_threads SET provider = ?1, model = ?2, updated_at = ?3 WHERE id = ?4",
+            params![provider, model, now, thread_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_ai_thread(&self, thread_id: &str) -> AppResult<()> {
+        let conn = self.conn()?;
+        conn.execute("DELETE FROM ai_threads WHERE id = ?1", params![thread_id])?;
+        Ok(())
+    }
+
+    pub fn list_ai_messages(&self, thread_id: &str) -> AppResult<Vec<AiMessageRecord>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, thread_id, role, content, tool_events_json, pending_actions_json,
+                    vault_request_json, usage_json, created_at
+             FROM ai_messages
+             WHERE thread_id = ?1
+             ORDER BY created_at ASC, rowid ASC",
+        )?;
+        let rows = stmt.query_map(params![thread_id], |r| {
+            let tool_events_str: String = r.get(4)?;
+            let pending_str: String = r.get(5)?;
+            let vault_str: Option<String> = r.get(6)?;
+            let usage_str: Option<String> = r.get(7)?;
+            Ok(AiMessageRecord {
+                id: r.get(0)?,
+                thread_id: r.get(1)?,
+                role: r.get(2)?,
+                content: r.get(3)?,
+                tool_events: serde_json::from_str::<Vec<AiToolTraceItem>>(&tool_events_str)
+                    .unwrap_or_default(),
+                pending_actions: serde_json::from_str::<Vec<AiPendingAction>>(&pending_str)
+                    .unwrap_or_default(),
+                vault_request: vault_str
+                    .and_then(|s| serde_json::from_str::<AiVaultCredentialRequest>(&s).ok()),
+                usage: usage_str.and_then(|s| serde_json::from_str::<AiTokenUsage>(&s).ok()),
+                created_at: r.get(8)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn get_ai_message(&self, message_id: &str) -> AppResult<AiMessageRecord> {
+        let conn = self.conn()?;
+        conn.query_row(
+            "SELECT id, thread_id, role, content, tool_events_json, pending_actions_json,
+                    vault_request_json, usage_json, created_at
+             FROM ai_messages WHERE id = ?1",
+            params![message_id],
+            |r| {
+                let tool_events_str: String = r.get(4)?;
+                let pending_str: String = r.get(5)?;
+                let vault_str: Option<String> = r.get(6)?;
+                let usage_str: Option<String> = r.get(7)?;
+                Ok(AiMessageRecord {
+                    id: r.get(0)?,
+                    thread_id: r.get(1)?,
+                    role: r.get(2)?,
+                    content: r.get(3)?,
+                    tool_events: serde_json::from_str(&tool_events_str).unwrap_or_default(),
+                    pending_actions: serde_json::from_str(&pending_str).unwrap_or_default(),
+                    vault_request: vault_str.and_then(|s| serde_json::from_str(&s).ok()),
+                    usage: usage_str.and_then(|s| serde_json::from_str(&s).ok()),
+                    created_at: r.get(8)?,
+                })
+            },
+        )
+        .optional()?
+        .ok_or_else(|| CloudLabError::NotFound(format!("AI message '{}' not found", message_id)))
+    }
+
+    pub fn upsert_ai_message(&self, msg: &AiMessageRecord) -> AppResult<()> {
+        let secrets = self.list_all_secret_values();
+        let safe_content = crate::crypto::redact_secrets_and_patterns(&msg.content, &secrets);
+        let tool_json = serde_json::to_string(&msg.tool_events).unwrap_or_else(|_| "[]".into());
+        let pending_json =
+            serde_json::to_string(&msg.pending_actions).unwrap_or_else(|_| "[]".into());
+        let vault_json = msg
+            .vault_request
+            .as_ref()
+            .and_then(|v| serde_json::to_string(v).ok());
+        let usage_json = msg
+            .usage
+            .as_ref()
+            .and_then(|u| serde_json::to_string(u).ok());
+        let conn = self.conn()?;
+        conn.execute(
+            "INSERT INTO ai_messages
+             (id, thread_id, role, content, tool_events_json, pending_actions_json, vault_request_json, usage_json, created_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+             ON CONFLICT(id) DO UPDATE SET
+               content = excluded.content,
+               tool_events_json = excluded.tool_events_json,
+               pending_actions_json = excluded.pending_actions_json,
+               vault_request_json = excluded.vault_request_json,
+               usage_json = excluded.usage_json",
+            params![
+                msg.id,
+                msg.thread_id,
+                msg.role,
+                safe_content,
+                tool_json,
+                pending_json,
+                vault_json,
+                usage_json,
+                msg.created_at
+            ],
+        )?;
         Ok(())
     }
 }

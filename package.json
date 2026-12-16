@@ -1,7 +1,7 @@
 {
   "name": "cloudlab",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "CloudLab — Native Desktop Cloud Infrastructure Simulator & Local Full-Stack Deployment Platform",
   "type": "module",
   "scripts": {
@@ -35,8 +35,10 @@
     "lucide-react": "^0.468.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "react-markdown": "^10.1.0",
     "react-router-dom": "^7.18.7",
     "recharts": "^2.14.1",
+    "remark-gfm": "^4.0.1",
     "tailwind-merge": "^2.6.0",
     "zustand": "^5.0.2"
   },

@@ -767,10 +767,24 @@ pub struct DomainVerificationResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiConfig {
-    pub provider: String, // "gemini" | "openai" | "anthropic" | "ollama"
+    pub provider: String, // "gemini" | "openai" | "anthropic" | "openrouter" | "groq" | "ollama" | "openai_compatible"
     pub model: String,
     pub endpoint: String,
     pub has_api_key: bool,
+    #[serde(default)]
+    pub key_preview: String,
+    #[serde(default)]
+    pub local_only: bool,
+    #[serde(default)]
+    pub auto_approve_safe: bool,
+    #[serde(default = "default_ai_max_steps")]
+    pub max_steps: u32,
+    #[serde(default)]
+    pub configured_providers: Vec<String>,
+}
+
+fn default_ai_max_steps() -> u32 {
+    10
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -795,6 +809,128 @@ pub struct AiProposedAction {
 pub struct AiChatResponse {
     pub reply: String,
     pub proposed_actions: Vec<AiProposedAction>,
+}
+
+// --- v1.3 Hardened Native Tool-Calling AI Harness Models ---
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiThreadRecord {
+    pub id: String,
+    pub title: String,
+    pub provider: String,
+    pub model: String,
+    pub message_count: u32,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiToolTraceItem {
+    pub id: String,
+    pub tool: String,
+    pub label: String,
+    pub category: String,
+    pub risk: String, // "read_only" | "mutating" | "destructive"
+    pub status: String, // "running" | "success" | "error" | "rejected"
+    pub summary: String,
+    pub duration_ms: u64,
+    #[serde(default)]
+    pub navigate_hint: Option<String>,
+    #[serde(default)]
+    pub refresh_targets: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiPendingAction {
+    pub id: String,
+    pub call_id: String,
+    pub tool: String,
+    pub category: String,
+    pub risk: String, // "mutating" | "destructive"
+    pub title: String,
+    pub detail: String,
+    pub params: serde_json::Value,
+    pub status: String, // "pending" | "approved" | "rejected" | "executed" | "failed"
+    pub result_summary: Option<String>,
+    #[serde(default)]
+    pub navigate_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiVaultCredentialRequest {
+    pub provider: String, // "cloudflare" | "porkbun" | "digitalocean" | "godaddy" | "ngrok"
+    pub label: String,
+    pub reason: String,
+    pub needs_secret: bool,
+    pub docs_hint: String,
+    pub resolved: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiTokenUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub total_tokens: u64,
+    pub steps: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiMessageRecord {
+    pub id: String,
+    pub thread_id: String,
+    pub role: String, // "user" | "assistant"
+    pub content: String,
+    pub tool_events: Vec<AiToolTraceItem>,
+    pub pending_actions: Vec<AiPendingAction>,
+    pub vault_request: Option<AiVaultCredentialRequest>,
+    pub usage: Option<AiTokenUsage>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiActionDecision {
+    pub action_id: String,
+    pub approved: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiRunResult {
+    pub thread_id: String,
+    pub message: AiMessageRecord,
+    pub refresh_targets: Vec<String>,
+    pub cancelled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiStreamEvent {
+    pub run_id: String,
+    pub thread_id: String,
+    pub kind: String, // "delta" | "tool_start" | "tool_done" | "approval_needed" | "vault_needed" | "status" | "done"
+    pub text: Option<String>,
+    pub tool_event: Option<AiToolTraceItem>,
+    pub pending_actions: Option<Vec<AiPendingAction>>,
+    pub vault_request: Option<AiVaultCredentialRequest>,
+    pub refresh_targets: Option<Vec<String>>,
+    pub usage: Option<AiTokenUsage>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiConnectionTestResult {
+    pub ok: bool,
+    pub provider: String,
+    pub model: String,
+    pub latency_ms: u64,
+    pub message: String,
 }
 
 // --- OTA Automatic Updates ---

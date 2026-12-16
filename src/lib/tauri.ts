@@ -4,9 +4,15 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import type {
   ActivityEvent,
+  AiActionDecision,
   AiChatMessage,
   AiChatResponse,
   AiConfig,
+  AiConnectionTestResult,
+  AiMessageRecord,
+  AiRunResult,
+  AiStreamEvent,
+  AiThreadRecord,
   AppSettings,
   CachedImageInfo,
   CloudFirewallRule,
@@ -491,11 +497,79 @@ export const api = {
       })
     ),
 
-  // v0.2 Ask AI Assistant
+  // v1.3 Hardened Native Tool-Calling AI Assistant
   getAiConfig: () => assertDesktop(() => invoke<AiConfig>("get_ai_config")),
-  saveAiConfig: (provider: string, model: string, endpoint: string, apiKey: string | null) =>
+  saveAiConfig: (
+    provider: string,
+    model: string,
+    endpoint: string,
+    apiKey: string | null,
+    opts?: { localOnly?: boolean; autoApproveSafe?: boolean; maxSteps?: number }
+  ) =>
     assertDesktop(() =>
-      invoke<AiConfig>("save_ai_config", { provider, model, endpoint, apiKey })
+      invoke<AiConfig>("save_ai_config", {
+        provider,
+        model,
+        endpoint,
+        apiKey,
+        localOnly: opts?.localOnly ?? null,
+        autoApproveSafe: opts?.autoApproveSafe ?? null,
+        maxSteps: opts?.maxSteps ?? null,
+      })
+    ),
+  deleteAiKey: (provider: string) =>
+    assertDesktop(() => invoke<AiConfig>("delete_ai_key", { provider })),
+  testAiConnection: () =>
+    assertDesktop(() => invoke<AiConnectionTestResult>("test_ai_connection")),
+  listAiThreads: () =>
+    assertDesktop(() => invoke<AiThreadRecord[]>("list_ai_threads")),
+  createAiThread: (title?: string) =>
+    assertDesktop(() =>
+      invoke<AiThreadRecord>("create_ai_thread", { title: title ?? null })
+    ),
+  deleteAiThread: (threadId: string) =>
+    assertDesktop(() => invoke<void>("delete_ai_thread", { threadId })),
+  listAiMessages: (threadId: string) =>
+    assertDesktop(() =>
+      invoke<AiMessageRecord[]>("list_ai_messages", { threadId })
+    ),
+  aiSendMessage: (threadId: string | null, message: string, runId: string) =>
+    assertDesktop(() =>
+      invoke<AiRunResult>("ai_send_message", { threadId, message, runId })
+    ),
+  aiResolveActions: (
+    threadId: string,
+    messageId: string,
+    decisions: AiActionDecision[],
+    runId: string
+  ) =>
+    assertDesktop(() =>
+      invoke<AiRunResult>("ai_resolve_actions", {
+        threadId,
+        messageId,
+        decisions,
+        runId,
+      })
+    ),
+  aiCancelRun: (runId: string) =>
+    assertDesktop(() => invoke<boolean>("ai_cancel_run", { runId })),
+  aiSaveProviderCredential: (params: {
+    provider: string;
+    token: string;
+    secret?: string | null;
+    threadId: string;
+    messageId: string;
+    runId: string;
+  }) =>
+    assertDesktop(() =>
+      invoke<AiRunResult>("ai_save_provider_credential", {
+        provider: params.provider,
+        token: params.token,
+        secret: params.secret ?? null,
+        threadId: params.threadId,
+        messageId: params.messageId,
+        runId: params.runId,
+      })
     ),
   aiChat: (messages: AiChatMessage[]) =>
     assertDesktop(() => invoke<AiChatResponse>("ai_chat", { messages })),
@@ -666,5 +740,9 @@ export const events = {
   onOtaUpdateState: (cb: (e: OtaUpdateState) => void): Promise<UnlistenFn> =>
     isTauriRuntime()
       ? listen<OtaUpdateState>("ota-update-state", (ev) => cb(ev.payload))
+      : Promise.resolve(() => {}),
+  onAiStreamEvent: (cb: (e: AiStreamEvent) => void): Promise<UnlistenFn> =>
+    isTauriRuntime()
+      ? listen<AiStreamEvent>("ai-stream-event", (ev) => cb(ev.payload))
       : Promise.resolve(() => {}),
 };

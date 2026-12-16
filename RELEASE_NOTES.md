@@ -1,9 +1,15 @@
-## What's New in CloudLab v1.2.0
+## What's New in CloudLab v1.3.0
 
-### Complete Railway-Inspired UI Overhaul (shadcn/ui + TanStack Table + cmdk)
-- **Railway Obsidian & Daylight Color System**: Redesigned dark (`#0f0f14` obsidian canvas, subtle architectural dot-grid backdrop, `#15151c` surfaces, crisp violet `#7c3aed` / `#a78bfa` accents) and light themes engineered for WCAG AA/AAA readability across all 18 screens.
-- **Full shadcn/ui Component Kit (Radix UI)**: Upgraded dialogs, dropdown action menus, tabs, switches, progress meters, and tooltips with full keyboard accessibility and zero low-contrast pastel warnings.
-- **TanStack Table v8 Data Tables**: Sortable, searchable, paginated resource tables across **Overview**, **Droplets** (with clean dropdown row menus), **Domains**, and **Activity & Audit Log**.
-- **Global `Ctrl+K` Command Palette (`cmdk`)**: Jump instantaneously to any Droplet, launch an SSH Terminal, navigate to any view, sync VMs, check OTA updates, toggle Ask AI, or switch themes from anywhere in CloudLab.
-- **Official CloudLab Cloud Icon**: High-resolution multi-size Windows `.ico`, desktop window icon, taskbar icon, installer icon, and web favicon matching CloudLab's in-app brand identity.
-- **Support CloudLab (Settings)**: Added an optional donation card in **Settings** with predefined USD presets (`$5`–`$100`) and a custom amount adjuster for users who wish to support ongoing open-source development.
+### Next-Generation Native Tool-Calling AI Assistant (34 Full-App Tools)
+- **Complete Platform Control from Chat**: Ask AI now natively operates every CloudLab feature — Droplet provisioning & lifecycle, Domain registration, Cloudflare Zones/DNS/Tunnels, Porkbun/DigitalOcean/GoDaddy DNS APIs, registrar-tailored Manual DNS guides, Nginx + Let's Encrypt Certbot SSL, Zero-Cloudflare tunnels (Tailscale Funnel, ngrok, Pinggy, SSH Relay, local `.nip.io` domains), Full-Stack Project imports/deployments, UFW & Cloud Firewalls, VirtualBox Snapshots, VDI Volumes, SSH Keys, Learning Lab validation, and safe read-only Ubuntu diagnostics.
+- **Multi-Step Agentic Loop & Live Streaming**: Real-time SSE/NDJSON token streaming with a **Stop** button, collapsible live tool execution traces with **Open** deep-links, automatic post-action verification, persistent SQLite chat threads, and automatic live UI refresh across pages.
+- **Rich Formatted Markdown Responses**: Powered by `react-markdown` + `remark-gfm` with clear heading hierarchy, scrollable styled tables, language-tagged code blocks with 1-click **Copy** buttons, callout quotes, expandable wide reading mode (`440px` / `660px`), and safe external links.
+
+### Hardened BYOK Security Architecture
+- **DPAPI + `Zeroizing` Memory Protection**: Bring-Your-Own-Key API keys for **Google Gemini, OpenAI, Anthropic Claude, OpenRouter, Groq, Ollama (Local), and OpenAI-Compatible** endpoints are encrypted at rest via Windows DPAPI and wiped from RAM immediately after each request, with **Test Connection** and **Revoke Key** controls.
+- **Host Pinning, Zero Redirects & Outbound Secret Firewall**: Official cloud providers use canonical pinned HTTPS hosts with HTTP redirects disabled (`Policy::none()`), strict model ID validation, mandatory outbound secret/pattern redaction before leaving your PC, and `<untrusted_observation>` prompt-injection isolation.
+- **Anti-Spoofing Approvals & Secret-Blind Vault Cards**: Every mutating or destructive action displays server-computed descriptions and exact verified parameters; Destructive actions and Ubuntu shell execution always require confirmation. Provider credentials (Cloudflare, Porkbun, DigitalOcean, GoDaddy, ngrok) are captured via an encrypted inline **DPAPI Vault Card** that never enters the LLM chat.
+- **Local-Only Privacy Lock & Step Guardrails**: Toggle Local-Only Mode to block all cloud LLM requests (Ollama/localhost only) and configure per-turn max agent steps to protect BYOK spend.
+
+### Windows Taskbar & Installer Logo Fix
+- **Crisp Cloud Logo Everywhere**: Fixed the NSIS installer & uninstaller icons (`{{installer_icon}}`), added explicit high-DPI `WM_SETICON` runtime taskbar icon binding on startup, and added automatic Windows Explorer icon-cache refresh (`SHChangeNotify`) on install and OTA upgrades.

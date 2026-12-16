@@ -581,24 +581,105 @@ pub fn validate_env_file_inside_project(project_source_path: &str, env_file_path
     Ok(env_p)
 }
 
+fn ai_model_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^[a-zA-Z0-9][a-zA-Z0-9._:/@-]{0,127}$").unwrap())
+}
+
+pub fn validate_ai_provider(provider: &str) -> AppResult<String> {
+    let trimmed = provider.trim().to_lowercase();
+    match trimmed.as_str() {
+        "gemini" | "openai" | "anthropic" | "openrouter" | "groq" | "ollama" | "openai_compatible" => {
+            Ok(trimmed)
+        }
+        _ => Err(CloudLabError::Validation(format!(
+            "Unsupported AI provider '{}'. Choose Gemini, OpenAI, Anthropic, OpenRouter, Groq, Ollama, or OpenAI-Compatible.",
+            provider
+        ))),
+    }
+}
+
+pub fn validate_ai_model(model: &str) -> AppResult<String> {
+    let trimmed = model.trim();
+    if trimmed.is_empty()
+        || trimmed.contains("..")
+        || trimmed.contains('?')
+        || trimmed.contains('#')
+        || trimmed.contains('%')
+        || !ai_model_regex().is_match(trimmed)
+    {
+        return Err(CloudLabError::Validation(format!(
+            "Invalid AI model identifier '{}'. Only letters, digits, '.', '_', ':', '/', '@', and '-' are allowed.",
+            model
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Official providers use hardcoded canonical HTTPS endpoints so BYOK API keys can NEVER be
+/// redirected or exfiltrated to an arbitrary host. Only `ollama` and the explicitly isolated
+/// `openai_compatible` provider accept user-supplied base URLs.
+pub fn canonical_ai_endpoint(provider: &str) -> Option<&'static str> {
+    match provider {
+        "gemini" => Some("https://generativelanguage.googleapis.com/v1beta"),
+        "openai" => Some("https://api.openai.com/v1"),
+        "anthropic" => Some("https://api.anthropic.com/v1"),
+        "openrouter" => Some("https://openrouter.ai/api/v1"),
+        "groq" => Some("https://api.groq.com/openai/v1"),
+        _ => None,
+    }
+}
+
+pub fn is_local_ai_endpoint(provider: &str, endpoint: &str) -> bool {
+    let lower = endpoint.trim().to_lowercase();
+    if provider == "ollama" {
+        return lower.is_empty()
+            || lower.starts_with("http://127.0.0.1")
+            || lower.starts_with("http://localhost")
+            || lower.starts_with("http://[::1]");
+    }
+    if provider == "openai_compatible" {
+        return lower.starts_with("http://127.0.0.1")
+            || lower.starts_with("http://localhost")
+            || lower.starts_with("http://[::1]");
+    }
+    false
+}
+
 pub fn validate_ai_endpoint(provider: &str, endpoint: &str) -> AppResult<String> {
-    let trimmed = endpoint.trim().trim_end_matches('/');
-    if trimmed.is_empty() {
+    let prov = validate_ai_provider(provider)?;
+    if canonical_ai_endpoint(&prov).is_some() {
+        // Ignore custom endpoint overrides on official cloud providers to prevent key exfiltration.
         return Ok(String::new());
     }
+    let trimmed = endpoint.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return if prov == "ollama" {
+            Ok("http://127.0.0.1:11434".into())
+        } else {
+            Err(CloudLabError::Validation(
+                "Custom OpenAI-Compatible endpoint URL is required (e.g. https://api.deepseek.com/v1 or http://127.0.0.1:1234/v1).".into(),
+            ))
+        };
+    }
+    if trimmed.contains('@') || trimmed.contains(' ') || trimmed.contains('\n') || trimmed.contains('\r') {
+        return Err(CloudLabError::Validation(
+            "AI endpoint URL must not contain embedded credentials or whitespace.".into(),
+        ));
+    }
     let lower = trimmed.to_lowercase();
-    if provider == "ollama" {
-        if !lower.starts_with("http://127.0.0.1")
-            && !lower.starts_with("http://localhost")
-            && !lower.starts_with("https://")
-        {
+    let is_local = lower.starts_with("http://127.0.0.1")
+        || lower.starts_with("http://localhost")
+        || lower.starts_with("http://[::1]");
+    if prov == "ollama" {
+        if !is_local && !lower.starts_with("https://") {
             return Err(CloudLabError::Validation(
                 "Ollama endpoint must use http://127.0.0.1, http://localhost, or https://.".into(),
             ));
         }
-    } else if !lower.starts_with("https://") {
+    } else if !is_local && !lower.starts_with("https://") {
         return Err(CloudLabError::Validation(
-            "Remote AI API endpoints must use https:// to protect your API key in transit.".into(),
+            "Remote AI API endpoints must use https:// (or localhost/127.0.0.1 for local servers) to protect your API key in transit.".into(),
         ));
     }
     Ok(trimmed.to_string())
@@ -626,9 +707,21 @@ mod tests {
     }
 
     #[test]
-    fn enforces_https_for_remote_ai_endpoints() {
-        assert!(validate_ai_endpoint("openai", "http://evil.example.com").is_err());
-        assert!(validate_ai_endpoint("openai", "https://api.openai.com/v1").is_ok());
+    fn enforces_https_and_host_pinning_for_ai_endpoints() {
+        // Official cloud providers ignore/strip custom overrides (pinned canonically)
+        assert_eq!(
+            validate_ai_endpoint("openai", "http://evil.example.com").unwrap(),
+            ""
+        );
+        assert!(canonical_ai_endpoint("openai").is_some());
+        // Isolated custom openai_compatible endpoint enforces HTTPS or localhost
+        assert!(validate_ai_endpoint("openai_compatible", "http://evil.example.com/v1").is_err());
+        assert!(validate_ai_endpoint("openai_compatible", "https://api.deepseek.com/v1").is_ok());
+        assert!(validate_ai_endpoint("openai_compatible", "http://127.0.0.1:1234/v1").is_ok());
         assert!(validate_ai_endpoint("ollama", "http://127.0.0.1:11434").is_ok());
+        // Model identifier blocks path/query injection
+        assert!(validate_ai_model("gemini-2.5-flash").is_ok());
+        assert!(validate_ai_model("anthropic/claude-sonnet-4").is_ok());
+        assert!(validate_ai_model("../evil?key=leak").is_err());
     }
 }

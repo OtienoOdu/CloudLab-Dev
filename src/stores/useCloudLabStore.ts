@@ -43,8 +43,10 @@ interface CloudLabState {
   deploymentLogs: Record<string, DeploymentLogEvent[]>;
   imageProgress: Record<string, ImageDownloadProgress>;
   toasts: ToastItem[];
+  aiMutationTick: Record<string, number>;
 
   bootstrap: () => Promise<void>;
+  notifyAiRefreshTargets: (targets: string[]) => Promise<void>;
   refreshDroplets: (syncVbox?: boolean) => Promise<void>;
   refreshDiagnostics: () => Promise<void>;
   refreshActivities: () => Promise<void>;
@@ -146,6 +148,28 @@ export const useCloudLabStore = create<CloudLabState>((set, get) => ({
   deploymentLogs: {},
   imageProgress: {},
   toasts: [],
+  aiMutationTick: {},
+
+  notifyAiRefreshTargets: async (targets: string[]) => {
+    if (!targets.length) return;
+    const setTargets = new Set(targets);
+    set((s) => {
+      const next = { ...s.aiMutationTick };
+      for (const t of setTargets) {
+        next[t] = (next[t] ?? 0) + 1;
+      }
+      next["all"] = (next["all"] ?? 0) + 1;
+      return { aiMutationTick: next };
+    });
+    const jobs: Promise<void>[] = [];
+    if (setTargets.has("droplets")) jobs.push(get().refreshDroplets(false));
+    if (setTargets.has("diagnostics")) jobs.push(get().refreshDiagnostics());
+    if (setTargets.has("activities")) jobs.push(get().refreshActivities());
+    if (setTargets.has("deployments")) jobs.push(get().refreshDeployments());
+    if (setTargets.has("sshKeys")) jobs.push(get().refreshSshKeys());
+    if (setTargets.has("learning")) jobs.push(get().refreshLearningProgress());
+    await Promise.all(jobs);
+  },
 
   bootstrap: async () => {
     if (!isTauriRuntime()) {

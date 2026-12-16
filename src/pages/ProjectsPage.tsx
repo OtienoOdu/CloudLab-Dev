@@ -223,7 +223,7 @@ const TEMPLATES: { id: string; name: string; desc: string; services: DetectedSer
 
 export function ProjectsPage() {
   const navigate = useNavigate();
-  const { droplets, pushToast } = useCloudLabStore();
+  const { droplets, pushToast, aiMutationTick } = useCloudLabStore();
   const [projects, setProjects] = React.useState<ProjectRecord[]>([]);
   const [showImport, setShowImport] = React.useState(false);
 
@@ -256,7 +256,7 @@ export function ProjectsPage() {
 
   React.useEffect(() => {
     void loadProjects();
-  }, [loadProjects]);
+  }, [loadProjects, aiMutationTick.projects]);
 
   React.useEffect(() => {
     if (!targetDropletId && droplets.length > 0) {

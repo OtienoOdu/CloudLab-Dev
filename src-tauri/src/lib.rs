@@ -1,4 +1,5 @@
 pub mod ai;
+pub mod ai_tools;
 pub mod cloud_init;
 pub mod cloudflare;
 pub mod crypto;
@@ -23,6 +24,7 @@ pub mod updater;
 pub mod validation;
 pub mod vbox;
 
+use ai::AiCoordinator;
 use chrono::Utc;
 use db::Database;
 use error::{AppResult, CloudLabError};
@@ -44,6 +46,20 @@ struct AppState {
     terminals: TerminalManager,
     monitor: MonitorCollector,
     updater: OtaUpdaterManager,
+    ai: AiCoordinator,
+}
+
+impl AppState {
+    fn tool_context(&self, app: Option<AppHandle>) -> ai_tools::ToolContext {
+        ai_tools::ToolContext {
+            app,
+            db: self.db.clone(),
+            provisioner: self.provisioner.clone(),
+            deployer: self.deployer.clone(),
+            monitor: self.monitor.clone(),
+            updater: self.updater.clone(),
+        }
+    }
 }
 
 #[tauri::command]
@@ -1605,8 +1621,145 @@ async fn save_ai_config(
     model: String,
     endpoint: String,
     api_key: Option<String>,
+    local_only: Option<bool>,
+    auto_approve_safe: Option<bool>,
+    max_steps: Option<u32>,
 ) -> AppResult<AiConfig> {
-    ai::save_ai_config(&state.db, &provider, &model, &endpoint, api_key.as_deref())
+    ai::save_ai_config(
+        &state.db,
+        &provider,
+        &model,
+        &endpoint,
+        api_key.as_deref(),
+        local_only,
+        auto_approve_safe,
+        max_steps,
+    )
+}
+
+#[tauri::command]
+async fn delete_ai_key(state: State<'_, AppState>, provider: String) -> AppResult<AiConfig> {
+    ai::delete_ai_key(&state.db, &provider)
+}
+
+#[tauri::command]
+async fn test_ai_connection(state: State<'_, AppState>) -> AppResult<AiConnectionTestResult> {
+    ai::test_ai_connection(&state.db).await
+}
+
+#[tauri::command]
+async fn list_ai_threads(state: State<'_, AppState>) -> AppResult<Vec<AiThreadRecord>> {
+    state.db.list_ai_threads()
+}
+
+#[tauri::command]
+async fn create_ai_thread(
+    state: State<'_, AppState>,
+    title: Option<String>,
+) -> AppResult<AiThreadRecord> {
+    let cfg = ai::get_ai_config(&state.db)?;
+    state.db.create_ai_thread(
+        title.as_deref().unwrap_or("New conversation"),
+        &cfg.provider,
+        &cfg.model,
+    )
+}
+
+#[tauri::command]
+async fn delete_ai_thread(state: State<'_, AppState>, thread_id: String) -> AppResult<()> {
+    state.db.delete_ai_thread(&thread_id)
+}
+
+#[tauri::command]
+async fn list_ai_messages(
+    state: State<'_, AppState>,
+    thread_id: String,
+) -> AppResult<Vec<AiMessageRecord>> {
+    state.db.list_ai_messages(&thread_id)
+}
+
+#[tauri::command]
+async fn ai_send_message(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    thread_id: Option<String>,
+    message: String,
+    run_id: String,
+) -> AppResult<AiRunResult> {
+    let ctx = state.tool_context(Some(app));
+    ai::send_message_and_run(&ctx, &state.ai, thread_id, message, run_id).await
+}
+
+#[tauri::command]
+async fn ai_resolve_actions(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    thread_id: String,
+    message_id: String,
+    decisions: Vec<AiActionDecision>,
+    run_id: String,
+) -> AppResult<AiRunResult> {
+    let ctx = state.tool_context(Some(app));
+    ai::resolve_pending_actions(&ctx, &state.ai, thread_id, message_id, decisions, run_id).await
+}
+
+#[tauri::command]
+async fn ai_cancel_run(state: State<'_, AppState>, run_id: String) -> AppResult<bool> {
+    Ok(state.ai.cancel_run(&run_id))
+}
+
+#[tauri::command]
+async fn ai_save_provider_credential(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    provider: String,
+    token: String,
+    secret: Option<String>,
+    thread_id: String,
+    message_id: String,
+    run_id: String,
+) -> AppResult<AiRunResult> {
+    let prov = provider.trim().to_lowercase();
+    let trimmed = token.trim();
+    if trimmed.is_empty() {
+        return Err(CloudLabError::Validation("Credential token cannot be empty.".into()));
+    }
+    match prov.as_str() {
+        "cloudflare" => {
+            cloudflare::save_cloudflare_token(&state.db, trimmed)?;
+            let _ = cloudflare::verify_cloudflare_token(&state.db).await?;
+        }
+        "porkbun" | "digitalocean" | "godaddy" => {
+            dns_providers::save_provider_credentials(&state.db, &prov, trimmed, secret.as_deref()).await?;
+        }
+        "ngrok" => {
+            state.db.set_secret("tunnel_ngrok_authtoken", trimmed)?;
+            state.db.log_activity(
+                None,
+                None,
+                "tunnel_credential_saved",
+                "info",
+                "Saved encrypted ngrok Authtoken in DPAPI vault",
+                None,
+            )?;
+        }
+        other => {
+            return Err(CloudLabError::Validation(format!(
+                "Unsupported vault provider '{}'.",
+                other
+            )));
+        }
+    }
+    let ctx = state.tool_context(Some(app));
+    ai::mark_vault_request_resolved_and_continue(
+        &ctx,
+        &state.ai,
+        thread_id,
+        message_id,
+        prov,
+        run_id,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -1700,100 +1853,9 @@ async fn execute_ai_action(
     tool: String,
     params: serde_json::Value,
 ) -> AppResult<String> {
-    match tool.as_str() {
-        "create_droplet" => {
-            let req = CreateDropletRequest {
-                name: params["name"].as_str().unwrap_or("ai-droplet").to_string(),
-                region: params["region"].as_str().unwrap_or("nyc1").to_string(),
-                os_image_id: params["osImageId"].as_str().unwrap_or("ubuntu-24.04").to_string(),
-                plan_id: params["planId"].as_str().unwrap_or("starter").to_string(),
-                vcpus: params["vcpus"].as_u64().unwrap_or(1) as u32,
-                ram_mb: params["ramMb"].as_u64().unwrap_or(2048),
-                disk_gb: params["diskGb"].as_u64().unwrap_or(25),
-                ssh_user: params["sshUser"].as_str().unwrap_or("ubuntu").to_string(),
-                ssh_key_id: None,
-                generate_new_key: true,
-                imported_public_key: None,
-                imported_key_name: None,
-                password: None,
-                ssh_port: None,
-                http_port: None,
-                https_port: None,
-                custom_ports: Vec::new(),
-                host_only_enabled: false,
-                internal_network: None,
-                preinstall_docker: params["preinstallDocker"].as_bool().unwrap_or(false),
-            };
-            let d = provisioner::start_create_droplet(
-                Some(app),
-                state.db.clone(),
-                state.provisioner.clone(),
-                req,
-            )
-            .await?;
-            Ok(format!("Started provisioning Droplet '{}' (SSH port {}, HTTP port {}).", d.name, d.ssh_port, d.http_port))
-        }
-        "start_droplet" => {
-            let id = params["dropletId"].as_str().unwrap_or_default().to_string();
-            let d = start_droplet(app, state, id).await?;
-            Ok(format!("Started Droplet '{}'.", d.name))
-        }
-        "stop_droplet" => {
-            let id = params["dropletId"].as_str().unwrap_or_default().to_string();
-            let force = params["force"].as_bool().unwrap_or(false);
-            let d = stop_droplet(state, id, force).await?;
-            Ok(format!("Stopped Droplet '{}'.", d.name))
-        }
-        "reboot_droplet" => {
-            let id = params["dropletId"].as_str().unwrap_or_default().to_string();
-            let d = reboot_droplet(state, id).await?;
-            Ok(format!("Rebooted Droplet '{}'.", d.name))
-        }
-        "delete_droplet" => {
-            let id = params["dropletId"].as_str().unwrap_or_default().to_string();
-            delete_droplet(state, id).await?;
-            Ok("Droplet destroyed and VirtualBox files removed.".into())
-        }
-        "create_snapshot" => {
-            let id = params["dropletId"].as_str().unwrap_or_default().to_string();
-            let name = params["name"].as_str().unwrap_or("ai-snapshot").to_string();
-            let desc = params["description"].as_str().unwrap_or("").to_string();
-            create_snapshot(state, id, name.clone(), desc).await?;
-            Ok(format!("Created VirtualBox snapshot '{}'.", name))
-        }
-        "manage_ufw_rule" => {
-            let id = params["dropletId"].as_str().unwrap_or_default();
-            let act = params["action"].as_str().unwrap_or("allow");
-            let tgt = params["target"].as_str().unwrap_or("80/tcp");
-            manage_ufw_rule_inner(&state.db, id, act, tgt).await?;
-            Ok(format!("Applied UFW rule: {} {}.", act, tgt))
-        }
-        "add_port_forward" => {
-            let id = params["dropletId"].as_str().unwrap_or_default().to_string();
-            let name = params["name"].as_str().unwrap_or("app").to_string();
-            let proto = params["protocol"].as_str().unwrap_or("tcp").to_string();
-            let hp = params["hostPort"].as_u64().unwrap_or(8000) as u16;
-            let gp = params["guestPort"].as_u64().unwrap_or(8000) as u16;
-            add_port_forward(state, id, name, proto, hp, gp).await?;
-            Ok(format!("Added port forward localhost:{} -> :{}.", hp, gp))
-        }
-        "deploy_project" => {
-            let pid = params["projectId"].as_str().unwrap_or_default().to_string();
-            let did = params["dropletId"].as_str().unwrap_or_default().to_string();
-            let env = params["environment"].as_str().unwrap_or("production").to_string();
-            let dep = fullstack_deploy::start_project_deployment(
-                Some(app),
-                state.db.clone(),
-                state.deployer.clone(),
-                pid,
-                did,
-                env,
-            )
-            .await?;
-            Ok(format!("Started deployment {} (stage: {}).", dep.id, dep.stage))
-        }
-        _ => Err(CloudLabError::Validation(format!("Unknown AI tool '{}'", tool))),
-    }
+    let ctx = state.tool_context(Some(app));
+    let out = ai_tools::execute_tool(&ctx, &tool, &params).await?;
+    Ok(out.summary)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1817,6 +1879,7 @@ pub fn run() {
         terminals: TerminalManager::new(),
         monitor: MonitorCollector::new(),
         updater: OtaUpdaterManager::new(auto_dl),
+        ai: AiCoordinator::new(),
     };
 
     tauri::Builder::default()
@@ -1825,6 +1888,13 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
         .setup(|app| {
+            // Explicitly apply the high-DPI CloudLab cloud icon to the main window (WM_SETICON)
+            // so Windows taskbar & titlebar always display the current logo even across upgrades.
+            if let Some(win) = app.get_webview_window("main") {
+                if let Some(icon) = app.default_window_icon() {
+                    let _ = win.set_icon(icon.clone());
+                }
+            }
             let handle = app.handle().clone();
             // Background OTA update checker (10s after boot, then every 6 hours)
             let ota_handle = app.handle().clone();
@@ -1979,6 +2049,16 @@ pub fn run() {
             get_external_tunnel_logs,
             get_ai_config,
             save_ai_config,
+            delete_ai_key,
+            test_ai_connection,
+            list_ai_threads,
+            create_ai_thread,
+            delete_ai_thread,
+            list_ai_messages,
+            ai_send_message,
+            ai_resolve_actions,
+            ai_cancel_run,
+            ai_save_provider_credential,
             ai_chat,
             execute_ai_action,
             get_agent_binary_paths,

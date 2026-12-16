@@ -41,10 +41,10 @@ ${StrLoc}
 !define HOMEPAGE "{{homepage}}"
 !define INSTALLMODE "currentUser"
 !define LICENSE ""
-!define INSTALLERICON ""
+!define INSTALLERICON "{{installer_icon}}"
 !define SIDEBARIMAGE ""
 !define HEADERIMAGE ""
-!define UNINSTALLERICON ""
+!define UNINSTALLERICON "{{installer_icon}}"
 !define UNINSTALLERHEADERIMAGE ""
 !define MAINBINARYNAME "cloudlab"
 !define MAINBINARYSRCPATH "{{main_binary_path}}"
@@ -877,6 +877,9 @@ Section Install
   ${OrIf} ${Silent}
     Call CreateOrUpdateDesktopShortcut
   ${EndIf}
+
+  ; Flush Windows Explorer icon cache so taskbar & shortcuts immediately reflect updated app icons
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
 
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL

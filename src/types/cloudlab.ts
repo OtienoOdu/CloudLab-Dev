@@ -622,10 +622,23 @@ export interface DomainVerificationResult {
 }
 
 export interface AiConfig {
-  provider: "gemini" | "openai" | "anthropic" | "ollama" | string;
+  provider:
+    | "gemini"
+    | "openai"
+    | "anthropic"
+    | "openrouter"
+    | "groq"
+    | "ollama"
+    | "openai_compatible"
+    | string;
   model: string;
   endpoint: string;
   hasApiKey: boolean;
+  keyPreview: string;
+  localOnly: boolean;
+  autoApproveSafe: boolean;
+  maxSteps: number;
+  configuredProviders: string[];
 }
 
 export interface AiChatMessage {
@@ -644,6 +657,112 @@ export interface AiProposedAction {
 export interface AiChatResponse {
   reply: string;
   proposedActions: AiProposedAction[];
+}
+
+export interface AiThreadRecord {
+  id: string;
+  title: string;
+  provider: string;
+  model: string;
+  messageCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiToolTraceItem {
+  id: string;
+  tool: string;
+  label: string;
+  category: string;
+  risk: "read_only" | "mutating" | "destructive" | string;
+  status: "running" | "success" | "error" | "rejected" | string;
+  summary: string;
+  durationMs: number;
+  navigateHint?: string | null;
+  refreshTargets?: string[];
+}
+
+export interface AiPendingAction {
+  id: string;
+  callId: string;
+  tool: string;
+  category: string;
+  risk: "mutating" | "destructive" | string;
+  title: string;
+  detail: string;
+  params: Record<string, unknown>;
+  status: "pending" | "approved" | "rejected" | "executed" | "failed" | string;
+  resultSummary?: string | null;
+  navigateHint?: string | null;
+}
+
+export interface AiVaultCredentialRequest {
+  provider: "cloudflare" | "porkbun" | "digitalocean" | "godaddy" | "ngrok" | string;
+  label: string;
+  reason: string;
+  needsSecret: boolean;
+  docsHint: string;
+  resolved: boolean;
+}
+
+export interface AiTokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  steps: number;
+}
+
+export interface AiMessageRecord {
+  id: string;
+  threadId: string;
+  role: "user" | "assistant" | string;
+  content: string;
+  toolEvents: AiToolTraceItem[];
+  pendingActions: AiPendingAction[];
+  vaultRequest?: AiVaultCredentialRequest | null;
+  usage?: AiTokenUsage | null;
+  createdAt: string;
+}
+
+export interface AiActionDecision {
+  actionId: string;
+  approved: boolean;
+}
+
+export interface AiRunResult {
+  threadId: string;
+  message: AiMessageRecord;
+  refreshTargets: string[];
+  cancelled: boolean;
+}
+
+export interface AiStreamEvent {
+  runId: string;
+  threadId: string;
+  kind:
+    | "delta"
+    | "step_reset"
+    | "tool_start"
+    | "tool_done"
+    | "approval_needed"
+    | "vault_needed"
+    | "status"
+    | "done"
+    | string;
+  text?: string | null;
+  toolEvent?: AiToolTraceItem | null;
+  pendingActions?: AiPendingAction[] | null;
+  vaultRequest?: AiVaultCredentialRequest | null;
+  refreshTargets?: string[] | null;
+  usage?: AiTokenUsage | null;
+}
+
+export interface AiConnectionTestResult {
+  ok: boolean;
+  provider: string;
+  model: string;
+  latencyMs: number;
+  message: string;
 }
 
 export interface OtaUpdateState {

@@ -275,7 +275,7 @@ if (-not $PreBundle) {
             $sigContent = (Get-Content $sigFile -Raw).Trim()
             $notes = "CloudLab v$Version release. See https://github.com/$RepoSlug/releases/tag/v$Version for full release notes."
             if (-not [string]::IsNullOrWhiteSpace($NotesFile) -and (Test-Path $NotesFile)) {
-                $notes = (Get-Content $NotesFile -Raw).Trim()
+                $notes = [System.IO.File]::ReadAllText((Resolve-Path $NotesFile).Path, [System.Text.UTF8Encoding]::new($false)).Trim()
             }
             $manifest = [ordered]@{
                 version   = $Version

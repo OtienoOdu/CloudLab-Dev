@@ -7,6 +7,9 @@
 
 use crate::error::{AppResult, CloudLabError};
 use base64::Engine as _;
+use regex::Regex;
+use std::sync::OnceLock;
+use zeroize::Zeroizing;
 
 const DPAPI_PREFIX: &str = "dpapi:v1:";
 const ENTROPY_BYTES: &[u8] = b"CloudLab-Local-Vault-v1";
@@ -186,6 +189,100 @@ pub fn decrypt_secret(stored: &str) -> AppResult<String> {
     Ok(stored.to_string())
 }
 
+/// Decrypt a secret into a `Zeroizing<String>` buffer so plaintext credentials
+/// (such as BYOK AI API keys) are automatically wiped from RAM on drop.
+pub fn decrypt_secret_zeroizing(stored: &str) -> AppResult<Zeroizing<String>> {
+    Ok(Zeroizing::new(decrypt_secret(stored)?))
+}
+
+fn secret_pattern_regexes() -> &'static [(Regex, &'static str)] {
+    static PATTERNS: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
+    PATTERNS.get_or_init(|| {
+        vec![
+            (
+                Regex::new(r"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----")
+                    .unwrap(),
+                "[REDACTED_PRIVATE_KEY]",
+            ),
+            (
+                Regex::new(r"\bsk-(?:proj-|ant-|live-|test-|or-v1-)?[A-Za-z0-9_-]{20,}\b").unwrap(),
+                "[REDACTED_API_KEY]",
+            ),
+            (
+                Regex::new(r"\bAIza[0-9A-Za-z_-]{30,}\b").unwrap(),
+                "[REDACTED_GOOGLE_KEY]",
+            ),
+            (
+                Regex::new(r"\b(?:gh[pousr]_[A-Za-z0-9]{24,}|github_pat_[A-Za-z0-9_]{30,})\b").unwrap(),
+                "[REDACTED_GITHUB_TOKEN]",
+            ),
+            (
+                Regex::new(r"\b(?:gsk_|pk1_|sk1_)[A-Za-z0-9_-]{20,}\b").unwrap(),
+                "[REDACTED_PROVIDER_KEY]",
+            ),
+            (
+                Regex::new(r"\bAKIA[0-9A-Z]{16}\b").unwrap(),
+                "[REDACTED_AWS_KEY]",
+            ),
+            (
+                Regex::new(r"\bxox[baprs]-[0-9A-Za-z-]{18,}\b").unwrap(),
+                "[REDACTED_SLACK_TOKEN]",
+            ),
+            (
+                Regex::new(r"\beyJ[A-Za-z0-9_-]{12,}\.eyJ[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\b")
+                    .unwrap(),
+                "[REDACTED_JWT]",
+            ),
+            (
+                Regex::new(r"(?i)(authorization\s*:\s*bearer\s+)[A-Za-z0-9._~+/=-]{16,}").unwrap(),
+                "${1}[REDACTED_TOKEN]",
+            ),
+            (
+                Regex::new(r#"(?i)\b((?:api[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key|db[_-]?pass(?:word)?|postgres[_-]?password|database[_-]?url|redis[_-]?url|jwt[_-]?secret|session[_-]?secret)\s*[=:]\s*['"]?)([^\s'"\r\n]{8,})"#)
+                    .unwrap(),
+                "${1}[REDACTED_SECRET]",
+            ),
+        ]
+    })
+}
+
+/// Outbound secret firewall: scrubs both all stored CloudLab vault secrets AND
+/// high-confidence credential/key patterns before any text leaves the machine to a cloud LLM
+/// or enters logs/chat history.
+pub fn redact_secrets_and_patterns(text: &str, secrets: &[String]) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    let mut out = redact_secrets(text, secrets);
+    for (re, replacement) in secret_pattern_regexes() {
+        out = re.replace_all(&out, *replacement).into_owned();
+    }
+    out
+}
+
+/// Heuristic check to flag environment variable names that should never be passed
+/// through an LLM chat conversation.
+pub fn looks_like_secret_key_name(key: &str) -> bool {
+    let upper = key.trim().to_ascii_uppercase();
+    [
+        "SECRET",
+        "PASSWORD",
+        "PASSWD",
+        "TOKEN",
+        "API_KEY",
+        "APIKEY",
+        "PRIVATE_KEY",
+        "CREDENTIAL",
+        "DATABASE_URL",
+        "REDIS_URL",
+        "AUTH",
+        "SIGNING_KEY",
+        "ACCESS_KEY",
+    ]
+    .iter()
+    .any(|needle| upper.contains(needle))
+}
+
 /// Scrub all known secrets (length >= 8) from logs, terminal output, or MCP tool responses.
 pub fn redact_secrets(text: &str, secrets: &[String]) -> String {
     if text.is_empty() || secrets.is_empty() {
@@ -238,5 +335,19 @@ mod tests {
         let raw = "TOKEN=my-super-secret-key-999 and short ok";
         let clean = redact_secrets(raw, &secrets);
         assert_eq!(clean, "TOKEN=[REDACTED] and short ok");
+    }
+
+    #[test]
+    fn redacts_patterns_for_outbound_llm_firewall() {
+        let sample = "OpenAI sk-proj-abcdefghijklmnopqrstuvwxyz123456\n\
+            Google AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz123456\n\
+            DATABASE_URL=postgres://admin:supersecret@127.0.0.1/db\n\
+            -----BEGIN OPENSSH PRIVATE KEY-----\nabc123\n-----END OPENSSH PRIVATE KEY-----";
+        let scrubbed = redact_secrets_and_patterns(sample, &[]);
+        assert!(!scrubbed.contains("sk-proj-"));
+        assert!(!scrubbed.contains("AIzaSy"));
+        assert!(!scrubbed.contains("supersecret"));
+        assert!(!scrubbed.contains("abc123"));
+        assert!(scrubbed.contains("[REDACTED_PRIVATE_KEY]"));
     }
 }

@@ -218,7 +218,7 @@ export function AppShell() {
           <div className="flex h-14 items-center justify-between border-b border-border px-4">
             <BrandLogo />
             <span className="rounded border border-border-strong bg-surface-elevated px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary">
-              v{otaState?.currentVersion ?? "1.2.0"}
+              v{otaState?.currentVersion ?? "1.3.0"}
             </span>
           </div>
 
