@@ -1,7 +1,7 @@
 {
   "name": "cloudlab",
   "private": true,
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "CloudLab — Native Desktop Cloud Infrastructure Simulator & Local Full-Stack Deployment Platform",
   "type": "module",
   "scripts": {

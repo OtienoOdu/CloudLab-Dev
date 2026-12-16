@@ -101,9 +101,21 @@ export function QrScannerModal({ open, onClose, onScan }: QrScannerModalProps) {
 
         const videoTrack = stream.getVideoTracks()[0];
         if (videoTrack && typeof videoTrack.getCapabilities === "function") {
-          const caps = videoTrack.getCapabilities() as MediaTrackCapabilities & { torch?: boolean };
+          const caps = videoTrack.getCapabilities() as MediaTrackCapabilities & {
+            torch?: boolean;
+            focusMode?: string[];
+          };
           if (caps.torch) {
             setTorchSupported(true);
+          }
+          if (Array.isArray(caps.focusMode) && caps.focusMode.includes("continuous")) {
+            try {
+              await videoTrack.applyConstraints({
+                advanced: [{ focusMode: "continuous" } as MediaTrackConstraintSet],
+              });
+            } catch {
+              // ignore unsupported focus constraint
+            }
           }
         }
 
@@ -143,8 +155,8 @@ export function QrScannerModal({ open, onClose, onScan }: QrScannerModalProps) {
                   return;
                 }
               }
-              // Downscale moderately for fast, reliable jsQR decoding
-              const maxDim = 720;
+              // Downscale moderately for fast, reliable jsQR decoding (attempt both normal & inverted)
+              const maxDim = 960;
               const scale = Math.min(1, maxDim / Math.max(v.videoWidth, v.videoHeight));
               const w = Math.max(1, Math.floor(v.videoWidth * scale));
               const h = Math.max(1, Math.floor(v.videoHeight * scale));
@@ -156,7 +168,7 @@ export function QrScannerModal({ open, onClose, onScan }: QrScannerModalProps) {
               if (ctx) {
                 ctx.drawImage(v, 0, 0, w, h);
                 const imgData = ctx.getImageData(0, 0, w, h);
-                const code = jsQR(imgData.data, w, h, { inversionAttempts: "dontInvert" });
+                const code = jsQR(imgData.data, w, h, { inversionAttempts: "attemptBoth" });
                 if (code?.data) {
                   handleDetected(code.data);
                   return;

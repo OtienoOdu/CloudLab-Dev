@@ -113,10 +113,12 @@ function formatUptime(secs?: number | null): string {
 
 function PairingScreen({
   initialQr,
+  initialShortToken,
   initialBaseUrl,
   onPaired,
 }: {
   initialQr: QrPairingPayload | null;
+  initialShortToken: string | null;
   initialBaseUrl: string;
   onPaired: (p: StoredPairing) => void;
 }) {
@@ -129,18 +131,59 @@ function PairingScreen({
   const [sasCode, setSasCode] = React.useState("");
   const [errorMsg, setErrorMsg] = React.useState("");
   const [busy, setBusy] = React.useState(false);
+  const [resolvingCode, setResolvingCode] = React.useState(false);
   const [scannerOpen, setScannerOpen] = React.useState(false);
 
-  const parsePairingLink = (rawInput: string) => {
+  const resolveShortToken = React.useCallback(async (originUrl: string, shortToken: string) => {
+    setResolvingCode(true);
+    setErrorMsg("");
+    try {
+      const cleanBase = originUrl.replace(/\/$/, "");
+      const resp = await fetch(`${cleanBase}/api/pair/info/${encodeURIComponent(shortToken.trim())}`);
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.error || `Desktop rejected pairing code (${resp.status}).`);
+      }
+      if (!data?.s || !data?.t || !data?.k) {
+        throw new Error("Desktop returned an incomplete pairing response.");
+      }
+      setBaseUrl(cleanBase);
+      setQrPayload(data as QrPairingPayload);
+      setStage("ready");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Could not reach CloudLab Desktop.";
+      setErrorMsg(
+        msg.toLowerCase().includes("fetch") || msg.toLowerCase().includes("network")
+          ? `Could not reach ${originUrl}. Check that your phone is on the same Wi-Fi/Tailscale network and Windows Firewall allows CloudLab.`
+          : msg
+      );
+    } finally {
+      setResolvingCode(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (initialShortToken && !qrPayload) {
+      void resolveShortToken(initialBaseUrl, initialShortToken);
+    }
+  }, [initialShortToken, initialBaseUrl, qrPayload, resolveShortToken]);
+
+  const parsePairingLink = async (rawInput: string) => {
     try {
       const u = new URL(rawInput.trim());
+      const origin = `${u.protocol}//${u.host}`;
+      const shortToken = u.searchParams.get("p");
+      if (shortToken) {
+        await resolveShortToken(origin, shortToken);
+        return;
+      }
       const raw = u.searchParams.get("pair");
-      if (!raw) throw new Error("QR/URL does not contain a CloudLab `?pair=` token.");
+      if (!raw) throw new Error("QR/URL does not contain a CloudLab pairing code (`?p=` or `?pair=`).");
       const decoded = decodeBase64UrlJson<QrPairingPayload>(raw);
       if (!decoded?.s || !decoded?.t || !decoded?.k) {
         throw new Error("Invalid CloudLab pairing payload.");
       }
-      setBaseUrl(`${u.protocol}//${u.host}`);
+      setBaseUrl(origin);
       setQrPayload(decoded);
       setStage("ready");
       setErrorMsg("");
@@ -149,7 +192,9 @@ function PairingScreen({
     }
   };
 
-  const parseManualUrl = () => parsePairingLink(manualUrl);
+  const parseManualUrl = () => {
+    void parsePairingLink(manualUrl);
+  };
 
   const startHandshake = async () => {
     if (!qrPayload) return;
@@ -252,11 +297,16 @@ function PairingScreen({
               </p>
               <button
                 type="button"
+                disabled={resolvingCode}
                 onClick={() => setScannerOpen(true)}
-                className="flex w-full items-center justify-center gap-2 rounded-lg bg-brand py-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-brand-hover active:scale-[0.99]"
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-brand py-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-brand-hover active:scale-[0.99] disabled:opacity-60"
               >
-                <Camera className="h-4 w-4" />
-                Scan Desktop QR Code
+                {resolvingCode ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Camera className="h-4 w-4" />
+                )}
+                {resolvingCode ? "Connecting to Desktop..." : "Scan Desktop QR Code"}
               </button>
 
               <div className="relative flex items-center py-1">
@@ -271,16 +321,16 @@ function PairingScreen({
                 <input
                   value={manualUrl}
                   onChange={(e) => setManualUrl(e.target.value)}
-                  placeholder="http://192.168.1.x:9443/?pair=..."
+                  placeholder="http://192.168.1.x:9443/?p=..."
                   className="w-full rounded-lg border border-border-strong bg-canvas px-3 py-2.5 font-mono text-xs text-ink focus:border-brand focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={parseManualUrl}
-                  disabled={!manualUrl.trim()}
+                  disabled={!manualUrl.trim() || resolvingCode}
                   className="w-full rounded-lg border border-border-strong bg-surface-elevated py-2.5 text-xs font-semibold text-ink transition-colors hover:border-brand/60 disabled:opacity-40"
                 >
-                  Continue with Pairing Link
+                  {resolvingCode ? "Connecting..." : "Continue with Pairing Link"}
                 </button>
               </div>
             </>
@@ -367,7 +417,7 @@ function PairingScreen({
         onClose={() => setScannerOpen(false)}
         onScan={(raw) => {
           setScannerOpen(false);
-          parsePairingLink(raw);
+          void parsePairingLink(raw);
         }}
       />
     </div>
@@ -377,10 +427,14 @@ function PairingScreen({
 // ==================== Main Paired Mobile Companion App ====================
 
 export function MobileApp() {
-  const initialQr = React.useMemo(() => {
+  const initialParams = React.useMemo(() => {
     const params = new URLSearchParams(window.location.search);
     const raw = params.get("pair");
-    return raw ? decodeBase64UrlJson<QrPairingPayload>(raw) : null;
+    const shortToken = params.get("p");
+    return {
+      qr: raw ? decodeBase64UrlJson<QrPairingPayload>(raw) : null,
+      shortToken: shortToken ? shortToken.trim() : null,
+    };
   }, []);
 
   const [pairing, setPairing] = React.useState<StoredPairing | null>(() => loadStoredPairing());
@@ -687,7 +741,8 @@ export function MobileApp() {
   if (!pairing) {
     return (
       <PairingScreen
-        initialQr={initialQr}
+        initialQr={initialParams.qr}
+        initialShortToken={initialParams.shortToken}
         initialBaseUrl={window.location.origin}
         onPaired={(p) => setPairing(p)}
       />

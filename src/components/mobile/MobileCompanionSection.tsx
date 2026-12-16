@@ -102,9 +102,10 @@ export function MobileCompanionSection() {
       return;
     }
     void QRCode.toDataURL(activePairingUrl, {
-      width: 220,
-      margin: 2,
-      color: { dark: "#12121a", light: "#ffffff" },
+      width: 280,
+      margin: 3,
+      errorCorrectionLevel: "L",
+      color: { dark: "#000000", light: "#ffffff" },
     })
       .then(setQrDataUrl)
       .catch(() => setQrDataUrl(""));
@@ -428,7 +429,8 @@ export function MobileCompanionSection() {
               <img
                 src={qrDataUrl}
                 alt="CloudLab Mobile Pairing QR"
-                className="h-44 w-44 shrink-0 rounded-lg border border-border bg-white p-1.5"
+                style={{ imageRendering: "pixelated" }}
+                className="h-52 w-52 shrink-0 rounded-lg border border-border bg-white p-2"
               />
               <div className="min-w-0 flex-1 space-y-2.5">
                 <div className="font-semibold text-ink">

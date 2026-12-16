@@ -294,7 +294,7 @@ pub fn detect_lan_and_tailscale_urls(port: u16) -> (Vec<String>, Option<String>)
         if sock.connect("1.1.1.1:80").is_ok() {
             if let Ok(addr) = sock.local_addr() {
                 if let IpAddr::V4(v4) = addr.ip() {
-                    if !v4.is_loopback() && !v4.is_link_local() {
+                    if !v4.is_loopback() && !v4.is_link_local() && !is_virtual_or_vpn_tunnel_ip(v4) {
                         let s = v4.to_string();
                         if is_tailscale_ipv4(v4) {
                             tailscale_ip = Some(s);
@@ -312,7 +312,13 @@ pub fn detect_lan_and_tailscale_urls(port: u16) -> (Vec<String>, Option<String>)
     for (iface_name, net) in networks.iter() {
         let lower_name = iface_name.to_lowercase();
         if lower_name.contains("virtualbox")
+            || lower_name.contains("vbox")
             || lower_name.contains("vethernet")
+            || lower_name.contains("hyper-v")
+            || lower_name.contains("wsl")
+            || lower_name.contains("docker")
+            || lower_name.contains("warp")
+            || lower_name.contains("wintun")
             || lower_name.contains("loopback")
             || lower_name.contains("vmware")
         {
@@ -328,12 +334,23 @@ pub fn detect_lan_and_tailscale_urls(port: u16) -> (Vec<String>, Option<String>)
                     if tailscale_ip.is_none() {
                         tailscale_ip = Some(s);
                     }
-                } else if v4.is_private() && !lan_ips.contains(&s) {
+                } else if v4.is_private() && !is_virtual_or_vpn_tunnel_ip(v4) && !lan_ips.contains(&s) {
                     lan_ips.push(s);
                 }
             }
         }
     }
+
+    // Prioritize real home/office Wi-Fi & Ethernet subnets (192.168.x.x, 10.x.x.x) ahead of 172.16-31.x.x bridges
+    lan_ips.sort_by_key(|ip| {
+        if ip.starts_with("192.168.") {
+            0
+        } else if ip.starts_with("10.") {
+            1
+        } else {
+            2
+        }
+    });
 
     let lan_urls = lan_ips
         .into_iter()
@@ -341,6 +358,19 @@ pub fn detect_lan_and_tailscale_urls(port: u16) -> (Vec<String>, Option<String>)
         .collect();
     let ts_url = tailscale_ip.map(|ip| format!("http://{}:{}", ip, port));
     (lan_urls, ts_url)
+}
+
+fn is_virtual_or_vpn_tunnel_ip(v4: std::net::Ipv4Addr) -> bool {
+    let o = v4.octets();
+    // 192.168.56.x = VirtualBox Host-Only Adapter (unreachable from phones)
+    if o[0] == 192 && o[1] == 168 && o[2] == 56 {
+        return true;
+    }
+    // 172.16.0.2 = Cloudflare WARP local client tunnel adapter
+    if o == [172, 16, 0, 2] {
+        return true;
+    }
+    false
 }
 
 fn is_tailscale_ipv4(v4: std::net::Ipv4Addr) -> bool {
@@ -592,10 +622,13 @@ impl MobileBridgeManager {
             _ => "operator",
         };
         let cfg = get_mobile_config(db)?;
-        let (_, desktop_pub_spki) = ensure_desktop_identity_key(db)?;
+        let _ = ensure_desktop_identity_key(db)?;
         let (lan_urls, tailscale_url) = detect_lan_and_tailscale_urls(cfg.port);
 
-        let mut token_bytes = [0u8; 32];
+        // 128-bit CSPRNG URL-safe token (22 chars) keeps QR codes ultra-compact (Version 3-4)
+        // for instant camera scanning; full desktop public key is fetched via `/api/pair/info/{token}`
+        // and cryptographically authenticated by the 6-digit SAS code on both screens.
+        let mut token_bytes = [0u8; 16];
         OsRng.fill_bytes(&mut token_bytes);
         let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(token_bytes);
         let session_id = Uuid::new_v4().to_string();
@@ -634,23 +667,11 @@ impl MobileBridgeManager {
             candidate_bases.push(format!("http://127.0.0.1:{}", cfg.port));
         }
 
-        let pair_payload = json!({
-            "s": session_id,
-            "t": token,
-            "d": cfg.desktop_id,
-            "n": cfg.desktop_name,
-            "k": desktop_pub_spki,
-            "sc": clean_scope,
-            "r": if cfg.relay_url.is_empty() { Value::Null } else { json!(cfg.relay_url) }
-        });
-        let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .encode(serde_json::to_vec(&pair_payload).unwrap_or_default());
-
-        let primary = format!("{}/?pair={}", candidate_bases[0], encoded);
+        let primary = format!("{}/?p={}", candidate_bases[0], token);
         let fallback_urls: Vec<String> = candidate_bases
             .iter()
             .skip(1)
-            .map(|b| format!("{}/?pair={}", b, encoded))
+            .map(|b| format!("{}/?p={}", b, token))
             .collect();
 
         Ok(MobilePairingSessionInfo {
@@ -871,6 +892,7 @@ fn build_router(state: BridgeHttpState) -> Router {
         .route("/sw.js", get(serve_sw))
         // Unauthenticated Health & Pairing Handshake (cryptographically gated by 120s CSPRNG token + Desktop SAS)
         .route("/api/health", get(api_health))
+        .route("/api/pair/info/{token}", get(api_pair_info))
         .route("/api/pair/request", post(api_pair_request))
         .route("/api/pair/status/{session_id}", get(api_pair_status))
         // Authenticated Mobile Companion API (ECDSA P-256 signed + nonce + timestamp + scope)
@@ -1155,6 +1177,77 @@ async fn api_pair_request(
         "sasCode": prompt_to_emit.sas_code,
         "scope": prompt_to_emit.scope,
         "expiresAt": prompt_to_emit.expires_at
+    }))
+    .into_response()
+}
+
+async fn api_pair_info(
+    AxumState(state): AxumState<BridgeHttpState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    AxumPath(token): AxumPath<String>,
+) -> Response {
+    let remote_ip = addr.ip().to_string();
+    if let Ok(mut g) = state.manager.inner.guard.lock() {
+        if g.is_rate_limited(&remote_ip) {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(json!({ "error": "Too many pairing attempts. Wait 60 seconds." })),
+            )
+                .into_response();
+        }
+    }
+
+    let Ok(guard) = state.manager.inner.pairing.lock() else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "Internal lock error" })),
+        )
+            .into_response();
+    };
+    let Some(sess) = guard.as_ref() else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "No active pairing session on Desktop. Generate a fresh QR code." })),
+        )
+            .into_response();
+    };
+    if Utc::now() > sess.expires_at {
+        return (
+            StatusCode::GONE,
+            Json(json!({ "error": "Pairing QR expired (120s limit). Generate a new QR code on Desktop." })),
+        )
+            .into_response();
+    }
+    if !constant_time_eq(sess.token.as_bytes(), token.trim().as_bytes()) {
+        if let Ok(mut g) = state.manager.inner.guard.lock() {
+            g.record_failure(&remote_ip);
+        }
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "Invalid pairing code." })),
+        )
+            .into_response();
+    }
+
+    let cfg = get_mobile_config(&state.ctx.db).ok();
+    let desktop_name = cfg
+        .as_ref()
+        .map(|c| c.desktop_name.clone())
+        .unwrap_or_else(|| "CloudLab-PC".into());
+    let relay_val = cfg
+        .as_ref()
+        .filter(|c| !c.relay_url.is_empty())
+        .map(|c| json!(c.relay_url))
+        .unwrap_or(Value::Null);
+
+    Json(json!({
+        "s": sess.session_id,
+        "t": sess.token,
+        "d": state.desktop_id,
+        "n": desktop_name,
+        "k": state.desktop_pub_spki,
+        "sc": sess.scope,
+        "r": relay_val
     }))
     .into_response()
 }

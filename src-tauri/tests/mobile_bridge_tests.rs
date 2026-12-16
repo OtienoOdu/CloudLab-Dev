@@ -379,25 +379,45 @@ fn live_bridge_pairing_p256_auth_and_anti_replay_e2e() {
             .expect("unauth GET /api/m/overview");
         assert_eq!(unauth_resp.status().as_u16(), 401);
 
-        // 4. Generate pairing session with 256-bit URL-safe base64 token inside /?pair=<b64url>
+        // 4. Generate ultra-short QR pairing session (`/?p=<22-char 128-bit token>`) and resolve via `/api/pair/info/{token}`
         let sess = mgr
             .create_pairing_session(&db, "operator", false, false)
             .expect("create pairing session");
         assert_eq!(sess.scope, "operator");
-        assert!(sess.pairing_url.contains("/?pair="));
-        let pair_b64 = sess
+        assert!(sess.pairing_url.contains("/?p="), "QR URL must use ultra-short /?p= format");
+        assert!(
+            sess.pairing_url.len() < 75,
+            "QR URL must stay compact (<75 chars) for instant phone camera scanning, got {} chars: {}",
+            sess.pairing_url.len(),
+            sess.pairing_url
+        );
+        let token_part = sess
             .pairing_url
-            .split("/?pair=")
+            .split("/?p=")
             .nth(1)
-            .expect("pair payload param");
-        let pair_json_bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(pair_b64)
-            .expect("decode pair base64url");
-        let pair_json: Value = serde_json::from_slice(&pair_json_bytes).expect("parse pair json");
+            .expect("short pairing token param")
+            .to_string();
+        assert_eq!(token_part.len(), 22, "128-bit base64url token must be 22 chars");
+
+        // Wrong token on /api/pair/info MUST fail with 401
+        let bad_info = client
+            .get(format!("{}/api/pair/info/invalid-token-value", base_url))
+            .send()
+            .await
+            .expect("GET /api/pair/info invalid");
+        assert_eq!(bad_info.status().as_u16(), 401);
+
+        // Valid token on /api/pair/info returns desktop public key & session info
+        let pair_json: Value = client
+            .get(format!("{}/api/pair/info/{}", base_url, token_part))
+            .send()
+            .await
+            .expect("GET /api/pair/info valid")
+            .json()
+            .await
+            .expect("parse pair info json");
         assert_eq!(pair_json["s"], json!(sess.session_id));
         assert_eq!(pair_json["k"], json!(desktop_pub));
-        let token_part = pair_json["t"].as_str().expect("pairing token").to_string();
-        assert_eq!(token_part.len(), 43, "256-bit base64url token must be 43 chars");
 
         // Approving before phone submits its public key must fail
         assert!(mgr.resolve_pairing_session(&db, &sess.session_id, true).is_err());
