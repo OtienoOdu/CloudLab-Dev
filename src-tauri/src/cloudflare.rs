@@ -458,40 +458,90 @@ pub async fn verify_domain_end_to_end(
     let mut checks = Vec::new();
     let client = cf_client()?;
 
-    // 1. Live DNS check via Cloudflare DoH (1.1.1.1)
-    let doh_url = format!("https://cloudflare-dns.com/dns-query?name={}&type=A", domain);
-    let dns_ok = match client
-        .get(&doh_url)
-        .header("Accept", "application/dns-json")
-        .send()
-        .await
-    {
-        Ok(r) => {
-            if let Ok(v) = r.json::<Value>().await {
-                let answers = v["Answer"].as_array().map(|a| a.len()).unwrap_or(0);
-                let ok = answers > 0;
+    // 1. Public DNS Resolution (1.1.1.1 DoH — A/CNAME + root NS check; skipped for local_domain mode)
+    let dns_ok = if access_mode == "local_domain" {
+        checks.push(DomainCheckItem {
+            label: "Local Custom Domain Mode".into(),
+            passed: true,
+            detail: format!("Local-only domain '{}' (public DNS not required; routed via local Nginx/hosts or .nip.io)", domain),
+        });
+        false
+    } else {
+        let doh_url = format!("https://cloudflare-dns.com/dns-query?name={}&type=A", domain);
+        let resolved = match client
+            .get(&doh_url)
+            .header("Accept", "application/dns-json")
+            .send()
+            .await
+        {
+            Ok(r) => {
+                if let Ok(v) = r.json::<Value>().await {
+                    let answer_vals: Vec<String> = v["Answer"]
+                        .as_array()
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|a| a["data"].as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let ok = !answer_vals.is_empty();
+                    checks.push(DomainCheckItem {
+                        label: "Public DNS Resolution (A / CNAME)".into(),
+                        passed: ok,
+                        detail: if ok {
+                            format!("Resolved via 1.1.1.1 DoH -> {}", answer_vals.join(", "))
+                        } else {
+                            "No A/CNAME answer found yet (check registrar DNS propagation)".into()
+                        },
+                    });
+                    ok
+                } else {
+                    false
+                }
+            }
+            Err(e) => {
                 checks.push(DomainCheckItem {
-                    label: "Public DNS Resolution".into(),
-                    passed: ok,
-                    detail: if ok {
-                        format!("Resolved {} record(s) via 1.1.1.1 DoH", answers)
-                    } else {
-                        "No A/CNAME answer found yet (check DNS propagation)".into()
-                    },
+                    label: "Public DNS Resolution (A / CNAME)".into(),
+                    passed: false,
+                    detail: format!("DNS query failed: {}", e),
                 });
-                ok
-            } else {
                 false
             }
+        };
+
+        // Also inspect active Nameservers for root zone (verifies Namecheap/GoDaddy/Porkbun/Cloudflare NS)
+        let parts: Vec<&str> = domain.split('.').collect();
+        let apex = if parts.len() >= 2 {
+            format!("{}.{}", parts[parts.len() - 2], parts[parts.len() - 1])
+        } else {
+            domain.to_string()
+        };
+        if let Ok(ns_r) = client
+            .get(format!("https://cloudflare-dns.com/dns-query?name={}&type=NS", apex))
+            .header("Accept", "application/dns-json")
+            .send()
+            .await
+        {
+            if let Ok(v) = ns_r.json::<Value>().await {
+                let ns_vals: Vec<String> = v["Answer"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|a| a["data"].as_str().map(|s| s.trim_end_matches('.').to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !ns_vals.is_empty() {
+                    checks.push(DomainCheckItem {
+                        label: format!("Authoritative Nameservers ({})", apex),
+                        passed: true,
+                        detail: ns_vals.join(", "),
+                    });
+                }
+            }
         }
-        Err(e) => {
-            checks.push(DomainCheckItem {
-                label: "Public DNS Resolution".into(),
-                passed: false,
-                detail: format!("DNS query failed: {}", e),
-            });
-            false
-        }
+
+        resolved
     };
 
     // 2. Guest VM Checks (Proxy-Aware Nginx/App-Managed + cloudflared + Host-Header Local Origin)
@@ -594,6 +644,7 @@ pub async fn verify_domain_end_to_end(
     }
 
     // 3. Public HTTPS Check + Browser-UA Cloudflare Edge Script / CSP Compatibility Audit
+    if access_mode != "local_domain" {
     let https_url = format!("https://{}", domain);
     let browser_client = reqwest::Client::builder()
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36")
@@ -671,6 +722,7 @@ pub async fn verify_domain_end_to_end(
                 },
             });
         }
+    }
     }
 
     let all_passed = !checks.is_empty() && checks.iter().all(|c| c.passed);

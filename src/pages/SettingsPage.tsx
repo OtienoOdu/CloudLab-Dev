@@ -1,18 +1,23 @@
 import React from "react";
 import { useNavigate } from "react-router-dom";
 import {
+  CheckCircle2,
   Copy,
   Download,
+  ExternalLink,
   KeyRound,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
+  ShieldCheck,
   Trash2,
 } from "lucide-react";
 import { Button, Card, formatBytes } from "@/components/ui/primitives";
+import { ChangelogRenderer } from "@/components/updates/UpdateDialog";
 import { useCloudLabStore } from "@/stores/useCloudLabStore";
-import { api, formatApiError } from "@/lib/tauri";
-import type { AppSettings } from "@/types/cloudlab";
+import { api, events, formatApiError, isTauriRuntime } from "@/lib/tauri";
+import type { AppSettings, OtaUpdateState } from "@/types/cloudlab";
 
 export function SettingsPage() {
   const navigate = useNavigate();
@@ -34,12 +39,28 @@ export function SettingsPage() {
   const [importPubKey, setImportPubKey] = React.useState("");
   const [downloadingId, setDownloadingId] = React.useState<string | null>(null);
   const [checkingUpdate, setCheckingUpdate] = React.useState(false);
-  const [updateInfo, setUpdateInfo] = React.useState<{
-    currentVersion: string;
-    latestVersion: string;
-    updateAvailable: boolean;
-    releaseUrl: string;
-  } | null>(null);
+  const [installingUpdate, setInstallingUpdate] = React.useState(false);
+  const [otaState, setOtaState] = React.useState<OtaUpdateState | null>(null);
+  const [showChangelog, setShowChangelog] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    void api.getOtaState().then((st) => {
+      if (active) setOtaState(st);
+    }).catch(() => {});
+    let unlisten: (() => void) | null = null;
+    void events.onOtaUpdateState((st) => {
+      if (active) setOtaState(st);
+    }).then((fn) => {
+      if (active) unlisten = fn;
+      else fn();
+    });
+    return () => {
+      active = false;
+      if (unlisten) unlisten();
+    };
+  }, []);
 
   React.useEffect(() => {
     if (settings) setForm(settings);
@@ -384,26 +405,39 @@ export function SettingsPage() {
         </div>
       </Card>
 
-      {/* About & Public Release Updates */}
-      <Card className="p-5 text-xs text-ink-secondary space-y-2.5">
+      {/* Software Updates (OTA) & About */}
+      <Card className="p-5 text-xs text-ink-secondary space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="font-semibold text-ink">About CloudLab v1.0.0</div>
+          <div>
+            <div className="font-semibold text-ink">
+              Software Updates (OTA) — CloudLab v{otaState?.currentVersion ?? "1.1.0"}
+            </div>
+            <div className="mt-0.5 text-[11px] text-ink-muted">
+              Automatically checks <code className="font-mono">OtienoOdu/CloudLab</code> GitHub Releases with Ed25519 signature verification and in-place passive upgrades.
+            </div>
+          </div>
           <div className="flex items-center gap-2">
             <Button
               variant="outline"
               size="xs"
-              loading={checkingUpdate}
+              loading={checkingUpdate || otaState?.status === "checking"}
+              disabled={otaState?.status === "downloading" || installingUpdate}
               onClick={() => {
                 setCheckingUpdate(true);
                 void api
-                  .checkLatestRelease()
+                  .checkForOtaUpdate()
                   .then((info) => {
-                    setUpdateInfo(info);
+                    setOtaState(info);
+                    if (info.changelog) setShowChangelog(true);
+                    const hasNewer =
+                      info.status === "available" ||
+                      info.status === "downloading" ||
+                      info.status === "ready";
                     pushToast({
-                      title: info.updateAvailable
+                      title: hasNewer && info.latestVersion
                         ? `CloudLab v${info.latestVersion} is available`
                         : `You are up to date (v${info.currentVersion})`,
-                      tone: info.updateAvailable ? "info" : "success",
+                      tone: hasNewer ? "info" : "success",
                     });
                   })
                   .catch((e) =>
@@ -420,33 +454,159 @@ export function SettingsPage() {
               size="xs"
               onClick={() => void api.openExternalUrl("https://github.com/OtienoOdu/CloudLab/releases")}
             >
+              <ExternalLink className="h-3 w-3" />
               GitHub Releases
             </Button>
           </div>
         </div>
-        {updateInfo && (
-          <div className="rounded border border-border-strong bg-canvas px-3 py-2 text-[11px] text-ink">
-            {updateInfo.updateAvailable ? (
-              <span>
-                New version <strong>v{updateInfo.latestVersion}</strong> available (current: v{updateInfo.currentVersion}).{" "}
-                <button
-                  type="button"
-                  onClick={() => void api.openExternalUrl(updateInfo.releaseUrl)}
-                  className="underline"
-                >
-                  Download Release
-                </button>
-              </span>
-            ) : (
-              <span>CloudLab v{updateInfo.currentVersion} is the latest official release.</span>
+
+        {/* Auto-Update Preferences */}
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 rounded border border-border bg-canvas p-3">
+          <label className="flex items-center gap-2 text-ink cursor-pointer">
+            <input
+              type="checkbox"
+              checked={form.autoCheckUpdates ?? true}
+              onChange={(e) => {
+                const next = { ...form, autoCheckUpdates: e.target.checked };
+                setForm(next);
+                void updateSettings(next);
+              }}
+            />
+            <span>Automatically check for updates on launch & every 6 hours</span>
+          </label>
+          <label className="flex items-center gap-2 text-ink cursor-pointer">
+            <input
+              type="checkbox"
+              checked={form.autoDownloadUpdates ?? true}
+              onChange={(e) => {
+                const next = { ...form, autoDownloadUpdates: e.target.checked };
+                setForm(next);
+                void updateSettings(next);
+              }}
+            />
+            <span>Auto-download Ed25519-signed updates in background</span>
+          </label>
+        </div>
+
+        {/* Live OTA Update Status Box */}
+        {otaState && otaState.status !== "idle" && (
+          <div className="rounded border border-border-strong bg-canvas p-3.5 space-y-3 text-ink">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {otaState.status === "ready" || otaState.status === "up_to_date" ? (
+                  <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
+                ) : (
+                  <ShieldCheck className="h-4 w-4 text-ink-secondary shrink-0" />
+                )}
+                <span className="font-medium">
+                  {otaState.status === "checking" && "Checking GitHub Releases for updates..."}
+                  {otaState.status === "up_to_date" &&
+                    `CloudLab v${otaState.currentVersion} is the latest official release.`}
+                  {otaState.status === "available" &&
+                    `CloudLab v${otaState.latestVersion ?? ""} is available${
+                      otaState.otaSigned ? " (Ed25519 Verified OTA)" : " (Manual GitHub Release)"
+                    }.`}
+                  {otaState.status === "downloading" &&
+                    `Downloading CloudLab v${otaState.latestVersion ?? ""} (${otaState.percent.toFixed(0)}%)...`}
+                  {otaState.status === "ready" &&
+                    `CloudLab v${otaState.latestVersion ?? ""} downloaded & verified — ready to install.`}
+                  {otaState.status === "installing" && "Launching updater and restarting CloudLab..."}
+                  {otaState.status === "error" && (otaState.error ?? "Update error")}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                {otaState.changelog && (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => setShowChangelog((v) => !v)}
+                  >
+                    {showChangelog ? "Hide Changelog" : "View Changelog"}
+                  </Button>
+                )}
+                {otaState.status === "available" && otaState.otaSigned && (
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    onClick={() =>
+                      void api
+                        .downloadOtaUpdate()
+                        .then(setOtaState)
+                        .catch((e) =>
+                          pushToast({ title: "Download failed", description: formatApiError(e), tone: "error" })
+                        )
+                    }
+                  >
+                    <Download className="h-3 w-3" />
+                    Download
+                  </Button>
+                )}
+                {otaState.status === "available" && !otaState.otaSigned && (
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    onClick={() => void api.openExternalUrl(otaState.releaseUrl)}
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    Download Release
+                  </Button>
+                )}
+                {otaState.status === "ready" && (
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    loading={installingUpdate}
+                    onClick={() => {
+                      setInstallingUpdate(true);
+                      void api
+                        .installOtaUpdate(Boolean(otaState.activeTasksWarning))
+                        .catch((e) => {
+                          setInstallingUpdate(false);
+                          pushToast({ title: "Install failed", description: formatApiError(e), tone: "error" });
+                        });
+                    }}
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Install & Restart
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {otaState.status === "downloading" && (
+              <div className="space-y-1">
+                <div className="flex justify-between font-mono text-[11px] text-ink-muted">
+                  <span>{formatBytes(otaState.downloadedBytes)}</span>
+                  <span>
+                    {otaState.totalBytes ? formatBytes(otaState.totalBytes) : "Streaming"} ({otaState.percent.toFixed(0)}%)
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded bg-border">
+                  <div
+                    className="h-full bg-brand transition-all duration-150"
+                    style={{ width: `${Math.max(4, Math.min(100, otaState.percent))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {otaState.activeTasksWarning && (
+              <div className="text-[11px] text-amber-500">{otaState.activeTasksWarning}</div>
+            )}
+
+            {showChangelog && otaState.changelog && (
+              <div className="max-h-64 overflow-y-auto rounded border border-border bg-surface p-3">
+                <ChangelogRenderer markdown={otaState.changelog} />
+              </div>
             )}
           </div>
         )}
+
         <p>
           CloudLab is an independent native desktop cloud infrastructure platform built with Tauri 2, Rust, React, TypeScript, and xterm.js.
         </p>
         <p className="text-[11px] text-ink-muted">
-          CloudLab is not affiliated with, endorsed by, or an official product of DigitalOcean, Oracle Corporation, Canonical Ltd, or Cloudflare.
+          CloudLab is not affiliated with, endorsed by, or an official product of DigitalOcean, Oracle Corporation, Canonical Ltd., or Cloudflare.
         </p>
       </Card>
     </div>

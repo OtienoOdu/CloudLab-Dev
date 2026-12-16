@@ -8,6 +8,7 @@
 use cloudlab_lib::cloudflare;
 use cloudlab_lib::crypto;
 use cloudlab_lib::db::Database;
+use cloudlab_lib::dns_providers;
 use cloudlab_lib::error::{AppResult, CloudLabError};
 use cloudlab_lib::fullstack_deploy::{self, DeploymentCoordinator};
 use cloudlab_lib::keys;
@@ -20,6 +21,7 @@ use cloudlab_lib::projects;
 use cloudlab_lib::provisioner::{self, ProvisionCoordinator};
 use cloudlab_lib::ssh;
 use cloudlab_lib::system;
+use cloudlab_lib::tunnels;
 use cloudlab_lib::validation;
 use cloudlab_lib::vbox::VBoxEngine;
 use chrono::Utc;
@@ -95,7 +97,7 @@ async fn main() {
                     "capabilities": { "tools": {} },
                     "serverInfo": {
                         "name": "cloudlab-mcp",
-                        "version": "1.0.0"
+                        "version": env!("CARGO_PKG_VERSION")
                     }
                 }
             }),
@@ -444,6 +446,92 @@ fn tool_definitions() -> Value {
                 "type": "object",
                 "required": ["projectId"],
                 "properties": { "projectId": { "type": "string", "description": "Project name, slug, or UUID" } }
+            }
+        },
+        {
+            "name": "cloudlab_dns_provider_records",
+            "description": "List, upsert, or delete live DNS records on non-Cloudflare registrars (porkbun, digitalocean, godaddy) using DPAPI-encrypted provider credentials.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["provider", "domain", "action"],
+                "properties": {
+                    "provider": { "type": "string", "enum": ["porkbun", "digitalocean", "godaddy"] },
+                    "domain": { "type": "string" },
+                    "action": { "type": "string", "enum": ["list", "upsert", "delete"] },
+                    "recordType": { "type": "string", "enum": ["A", "AAAA", "CNAME", "TXT"] },
+                    "name": { "type": "string" },
+                    "content": { "type": "string" },
+                    "ttl": { "type": "integer", "default": 600 },
+                    "recordId": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "cloudlab_manual_dns_guide",
+            "description": "Generate registrar-specific DNS records and NS-switch instructions for Namecheap, GoDaddy, Porkbun, Hostinger, Route 53, Squarespace, DigitalOcean, or Generic registrars.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["provider", "rootDomain", "accessMode"],
+                "properties": {
+                    "provider": { "type": "string" },
+                    "rootDomain": { "type": "string" },
+                    "accessMode": { "type": "string", "enum": ["cloudflare_tunnel", "ngrok", "pinggy", "public_ip", "local_domain"] },
+                    "targetValue": { "type": "string", "default": "" },
+                    "hostnames": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["hostname", "port"],
+                            "properties": {
+                                "hostname": { "type": "string" },
+                                "port": { "type": "integer" }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "cloudlab_provision_nginx_ssl",
+            "description": "Configure validated Nginx virtual hosts for any registrar domain inside an Ubuntu Droplet and optionally issue an auto-renewing Let's Encrypt HTTPS certificate via Certbot.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["dropletId", "rootDomain", "hostnames"],
+                "properties": {
+                    "dropletId": { "type": "string", "description": "Droplet name or UUID" },
+                    "rootDomain": { "type": "string" },
+                    "enableLetsEncrypt": { "type": "boolean", "default": false },
+                    "certbotEmail": { "type": "string" },
+                    "hostnames": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["hostname", "port"],
+                            "properties": {
+                                "hostname": { "type": "string" },
+                                "port": { "type": "integer" }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "cloudlab_setup_external_tunnel",
+            "description": "Expose a local Ubuntu Droplet WITHOUT Cloudflare using local_domain (.nip.io/Nginx), tailscale_funnel, ngrok (custom CNAME or free URL), pinggy, or a self-hosted SSH relay VPS.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["dropletId", "provider", "name", "targetPort"],
+                "properties": {
+                    "dropletId": { "type": "string", "description": "Droplet name or UUID" },
+                    "provider": { "type": "string", "enum": ["local_domain", "tailscale_funnel", "ngrok", "pinggy", "custom_relay"] },
+                    "name": { "type": "string" },
+                    "targetPort": { "type": "integer", "default": 80 },
+                    "customDomain": { "type": "string" },
+                    "relayHost": { "type": "string" },
+                    "relayUser": { "type": "string", "default": "root" },
+                    "relayRemotePort": { "type": "integer", "default": 8080 }
+                }
             }
         }
     ])
@@ -989,6 +1077,93 @@ async fn dispatch_tool(
             let proj = resolve_project(db, args["projectId"].as_str().unwrap_or_default())?;
             let script = fullstack_deploy::generate_do_export_script(db, &proj.id)?;
             Ok(json!({ "script": script }))
+        }
+        "cloudlab_dns_provider_records" => {
+            let provider = args["provider"].as_str().unwrap_or("porkbun");
+            let domain = args["domain"].as_str().unwrap_or_default();
+            let action = args["action"].as_str().unwrap_or("list");
+            match action {
+                "list" => {
+                    let recs = dns_providers::list_dns_records(db, provider, domain).await?;
+                    Ok(serde_json::to_value(recs).unwrap())
+                }
+                "upsert" => {
+                    let rtype = args["recordType"].as_str().unwrap_or("CNAME");
+                    let name = args["name"].as_str().unwrap_or("@");
+                    let content = args["content"].as_str().unwrap_or_default();
+                    let ttl = args["ttl"].as_u64().unwrap_or(600) as u32;
+                    let id = dns_providers::upsert_dns_record(db, provider, domain, rtype, name, content, ttl).await?;
+                    Ok(json!({ "saved": true, "id": id }))
+                }
+                "delete" => {
+                    let rid = args["recordId"].as_str().unwrap_or_default();
+                    dns_providers::delete_dns_record(db, provider, domain, rid).await?;
+                    Ok(json!({ "deleted": true }))
+                }
+                other => Err(CloudLabError::Validation(format!("Unknown action '{}'", other))),
+            }
+        }
+        "cloudlab_manual_dns_guide" => {
+            let provider = args["provider"].as_str().unwrap_or("namecheap");
+            let root = args["rootDomain"].as_str().unwrap_or_default();
+            let mode = args["accessMode"].as_str().unwrap_or("public_ip");
+            let target = args["targetValue"].as_str().unwrap_or("");
+            let hostnames: Vec<(String, u16)> = args["hostnames"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|v| {
+                    Some((
+                        v.get("hostname")?.as_str()?.to_string(),
+                        v.get("port")?.as_u64()? as u16,
+                    ))
+                })
+                .collect();
+            let guide = dns_providers::build_manual_dns_guide(provider, root, mode, &hostnames, target)?;
+            Ok(serde_json::to_value(guide).unwrap())
+        }
+        "cloudlab_provision_nginx_ssl" => {
+            let droplet = resolve_droplet(db, args["dropletId"].as_str().unwrap_or_default())?;
+            let root = args["rootDomain"].as_str().unwrap_or_default();
+            let enable_le = args["enableLetsEncrypt"].as_bool().unwrap_or(false);
+            let email = args["certbotEmail"].as_str();
+            let hostnames: Vec<(String, u16)> = args["hostnames"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|v| {
+                    Some((
+                        v.get("hostname")?.as_str()?.to_string(),
+                        v.get("port")?.as_u64()? as u16,
+                    ))
+                })
+                .collect();
+            let res = dns_providers::provision_domain_nginx_and_ssl(db, &droplet.id, root, &hostnames, enable_le, email).await?;
+            Ok(serde_json::to_value(res).unwrap())
+        }
+        "cloudlab_setup_external_tunnel" => {
+            let droplet = resolve_droplet(db, args["dropletId"].as_str().unwrap_or_default())?;
+            let provider = args["provider"].as_str().unwrap_or("local_domain").to_string();
+            let tname = args["name"].as_str().unwrap_or("tunnel").to_string();
+            let port = args["targetPort"].as_u64().unwrap_or(80) as u16;
+            let rec = tunnels::setup_external_tunnel(
+                db,
+                tunnels::SetupExternalTunnelParams {
+                    droplet_id: droplet.id,
+                    provider,
+                    name: tname,
+                    target_port: port,
+                    custom_domain: args["customDomain"].as_str().map(str::to_string),
+                    auth_token: None,
+                    relay_host: args["relayHost"].as_str().map(str::to_string),
+                    relay_user: args["relayUser"].as_str().map(str::to_string),
+                    relay_remote_port: args["relayRemotePort"].as_u64().map(|p| p as u16),
+                },
+            )
+            .await?;
+            Ok(serde_json::to_value(rec).unwrap())
         }
         _ => Err(CloudLabError::Validation(format!(
             "Unknown MCP tool '{}'",

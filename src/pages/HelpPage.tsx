@@ -30,6 +30,10 @@ const MCP_TOOLS = [
   { name: "cloudlab_provision_swapfile", desc: "Provision a persistent Linux swapfile (e.g. 2 GB) inside Ubuntu to prevent build OOM kills." },
   { name: "cloudlab_test_reboot_recovery", desc: "Reboot the VM and verify SSH, containers/services, and Host-header HTTP origin recover automatically." },
   { name: "cloudlab_export_digitalocean_script", desc: "Generate a secret-free deploy-digitalocean.sh production script after local verification passes." },
+  { name: "cloudlab_dns_provider_records", desc: "List, upsert, or delete live DNS records on non-Cloudflare registrars (Porkbun, DigitalOcean DNS, GoDaddy)." },
+  { name: "cloudlab_manual_dns_guide", desc: "Generate registrar-specific DNS records and NS-switch instructions for Namecheap, GoDaddy, Porkbun, Hostinger, Route 53, or Generic registrars." },
+  { name: "cloudlab_provision_nginx_ssl", desc: "Configure validated Nginx virtual hosts for any registrar domain inside Ubuntu with optional Let's Encrypt Certbot HTTPS." },
+  { name: "cloudlab_setup_external_tunnel", desc: "Expose a local Ubuntu Droplet without Cloudflare using local_domain (.nip.io/Nginx), tailscale_funnel, ngrok, pinggy, or a self-hosted SSH relay." },
 ];
 
 type ClientId = "antigravity" | "claude" | "cursor" | "windsurf" | "cli";

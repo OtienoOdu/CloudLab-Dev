@@ -4,6 +4,7 @@ pub mod cloudflare;
 pub mod crypto;
 pub mod db;
 pub mod deployer;
+pub mod dns_providers;
 pub mod error;
 pub mod fullstack_deploy;
 pub mod images;
@@ -17,6 +18,8 @@ pub mod provisioner;
 pub mod ssh;
 pub mod system;
 pub mod transfer;
+pub mod tunnels;
+pub mod updater;
 pub mod validation;
 pub mod vbox;
 
@@ -30,6 +33,7 @@ use provisioner::ProvisionCoordinator;
 use ssh::TerminalManager;
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager, State};
+use updater::OtaUpdaterManager;
 use uuid::Uuid;
 use vbox::VBoxEngine;
 
@@ -39,6 +43,7 @@ struct AppState {
     deployer: DeploymentCoordinator,
     terminals: TerminalManager,
     monitor: MonitorCollector,
+    updater: OtaUpdaterManager,
 }
 
 #[tauri::command]
@@ -1432,6 +1437,160 @@ async fn verify_domain(
         .await
 }
 
+// --- Multi-Registrar DNS, Automated Let's Encrypt SSL & Zero-Cloudflare Tunnels ---
+
+#[tauri::command]
+async fn list_dns_provider_statuses(
+    state: State<'_, AppState>,
+) -> AppResult<Vec<DnsProviderStatus>> {
+    dns_providers::list_provider_statuses(&state.db)
+}
+
+#[tauri::command]
+async fn save_dns_provider_credentials(
+    state: State<'_, AppState>,
+    provider: String,
+    api_key: String,
+    api_secret: Option<String>,
+) -> AppResult<String> {
+    dns_providers::save_provider_credentials(&state.db, &provider, &api_key, api_secret.as_deref())
+        .await
+}
+
+#[tauri::command]
+async fn list_provider_dns_records(
+    state: State<'_, AppState>,
+    provider: String,
+    domain: String,
+) -> AppResult<Vec<ProviderDnsRecord>> {
+    dns_providers::list_dns_records(&state.db, &provider, &domain).await
+}
+
+#[tauri::command]
+async fn upsert_provider_dns_record(
+    state: State<'_, AppState>,
+    provider: String,
+    domain: String,
+    record_type: String,
+    name: String,
+    content: String,
+    ttl: Option<u32>,
+) -> AppResult<String> {
+    dns_providers::upsert_dns_record(
+        &state.db,
+        &provider,
+        &domain,
+        &record_type,
+        &name,
+        &content,
+        ttl.unwrap_or(600),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn delete_provider_dns_record(
+    state: State<'_, AppState>,
+    provider: String,
+    domain: String,
+    record_id: String,
+) -> AppResult<()> {
+    dns_providers::delete_dns_record(&state.db, &provider, &domain, &record_id).await
+}
+
+#[tauri::command]
+async fn build_manual_dns_guide(
+    provider: String,
+    root_domain: String,
+    access_mode: String,
+    hostnames: Vec<(String, u16)>,
+    target_value: String,
+) -> AppResult<ManualDnsGuide> {
+    dns_providers::build_manual_dns_guide(
+        &provider,
+        &root_domain,
+        &access_mode,
+        &hostnames,
+        &target_value,
+    )
+}
+
+#[tauri::command]
+async fn provision_domain_nginx_and_ssl(
+    state: State<'_, AppState>,
+    droplet_id: String,
+    root_domain: String,
+    hostnames: Vec<(String, u16)>,
+    enable_lets_encrypt: bool,
+    certbot_email: Option<String>,
+) -> AppResult<TlsCertResult> {
+    dns_providers::provision_domain_nginx_and_ssl(
+        &state.db,
+        &droplet_id,
+        &root_domain,
+        &hostnames,
+        enable_lets_encrypt,
+        certbot_email.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn list_external_tunnels(
+    state: State<'_, AppState>,
+) -> AppResult<Vec<ExternalTunnelRecord>> {
+    state.db.list_external_tunnels()
+}
+
+#[tauri::command]
+async fn setup_external_tunnel(
+    state: State<'_, AppState>,
+    droplet_id: String,
+    provider: String,
+    name: String,
+    target_port: u16,
+    custom_domain: Option<String>,
+    auth_token: Option<String>,
+    relay_host: Option<String>,
+    relay_user: Option<String>,
+    relay_remote_port: Option<u16>,
+) -> AppResult<ExternalTunnelRecord> {
+    tunnels::setup_external_tunnel(
+        &state.db,
+        tunnels::SetupExternalTunnelParams {
+            droplet_id,
+            provider,
+            name,
+            target_port,
+            custom_domain,
+            auth_token,
+            relay_host,
+            relay_user,
+            relay_remote_port,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+async fn set_external_tunnel_enabled(
+    state: State<'_, AppState>,
+    tunnel_id: String,
+    enabled: bool,
+) -> AppResult<ExternalTunnelRecord> {
+    tunnels::set_external_tunnel_enabled(&state.db, &tunnel_id, enabled).await
+}
+
+#[tauri::command]
+async fn delete_external_tunnel(state: State<'_, AppState>, tunnel_id: String) -> AppResult<()> {
+    tunnels::delete_external_tunnel(&state.db, &tunnel_id).await
+}
+
+#[tauri::command]
+async fn get_external_tunnel_logs(state: State<'_, AppState>, tunnel_id: String) -> AppResult<String> {
+    tunnels::get_external_tunnel_logs(&state.db, &tunnel_id).await
+}
+
 // --- Ask AI Assistant ---
 
 #[tauri::command]
@@ -1476,43 +1635,61 @@ async fn get_agent_binary_paths() -> AppResult<serde_json::Value> {
 }
 
 #[tauri::command]
-async fn check_latest_release() -> AppResult<serde_json::Value> {
-    let current = env!("CARGO_PKG_VERSION");
-    let client = reqwest::Client::builder()
-        .user_agent(format!("CloudLab/{}", current))
-        .timeout(std::time::Duration::from_secs(10))
-        .build()?;
-    let resp = client
-        .get("https://api.github.com/repos/OtienoOdu/CloudLab/releases/latest")
-        .send()
-        .await?;
-    if !resp.status().is_success() {
-        return Ok(serde_json::json!({
-            "currentVersion": current,
-            "latestVersion": current,
-            "updateAvailable": false,
-            "releaseUrl": "https://github.com/OtienoOdu/CloudLab/releases",
-            "notes": "No newer public release published yet."
-        }));
-    }
-    let body: serde_json::Value = resp.json().await?;
-    let tag = body["tag_name"]
-        .as_str()
-        .unwrap_or(current)
-        .trim_start_matches('v')
-        .to_string();
-    let release_url = body["html_url"]
-        .as_str()
-        .unwrap_or("https://github.com/OtienoOdu/CloudLab/releases")
-        .to_string();
-    let notes = body["body"].as_str().unwrap_or("").chars().take(600).collect::<String>();
-    let update_available = tag != current && !tag.is_empty();
+async fn get_ota_state(state: State<'_, AppState>) -> AppResult<OtaUpdateState> {
+    Ok(state.updater.get_state(&state.db))
+}
+
+#[tauri::command]
+async fn check_for_ota_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<OtaUpdateState> {
+    state.updater.check_for_updates(&app, &state.db, false).await
+}
+
+#[tauri::command]
+async fn download_ota_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<OtaUpdateState> {
+    state.updater.download_pending_update(&app, &state.db).await
+}
+
+#[tauri::command]
+async fn install_ota_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    force: Option<bool>,
+) -> AppResult<()> {
+    state
+        .updater
+        .install_and_restart(&app, &state.db, force.unwrap_or(false))
+        .await
+}
+
+#[tauri::command]
+async fn skip_ota_version(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version: String,
+) -> AppResult<OtaUpdateState> {
+    state.updater.skip_version(&app, &state.db, &version)
+}
+
+#[tauri::command]
+async fn check_latest_release(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<serde_json::Value> {
+    let st = state.updater.check_for_updates(&app, &state.db, false).await?;
+    let latest = st.latest_version.clone().unwrap_or_else(|| st.current_version.clone());
+    let update_available = matches!(st.status.as_str(), "available" | "downloading" | "ready");
     Ok(serde_json::json!({
-        "currentVersion": current,
-        "latestVersion": tag,
+        "currentVersion": st.current_version,
+        "latestVersion": latest,
         "updateAvailable": update_available,
-        "releaseUrl": release_url,
-        "notes": notes
+        "releaseUrl": st.release_url,
+        "notes": st.changelog
     }))
 }
 
@@ -1628,20 +1805,44 @@ pub fn run() {
     let db = Database::open(&platform::default_db_path())
         .expect("Failed to initialize CloudLab SQLite database");
 
+    let auto_dl = db
+        .get_settings()
+        .map(|s| s.auto_download_updates)
+        .unwrap_or(true);
+
     let state = AppState {
         db: db.clone(),
         provisioner: ProvisionCoordinator::new(),
         deployer: DeploymentCoordinator::new(),
         terminals: TerminalManager::new(),
         monitor: MonitorCollector::new(),
+        updater: OtaUpdaterManager::new(auto_dl),
     };
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
         .setup(|app| {
             let handle = app.handle().clone();
+            // Background OTA update checker (10s after boot, then every 6 hours)
+            let ota_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                loop {
+                    let st = ota_handle.state::<AppState>();
+                    let enabled = st
+                        .db
+                        .get_settings()
+                        .map(|s| s.auto_check_updates)
+                        .unwrap_or(true);
+                    if enabled {
+                        let _ = st.updater.check_for_updates(&ota_handle, &st.db, true).await;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(6 * 3600)).await;
+                }
+            });
             // Background telemetry sampler for running Droplets (concurrent across VMs, emits live events)
             tauri::async_runtime::spawn(async move {
                 loop {
@@ -1764,12 +1965,29 @@ pub fn run() {
             save_domain,
             delete_domain,
             verify_domain,
+            list_dns_provider_statuses,
+            save_dns_provider_credentials,
+            list_provider_dns_records,
+            upsert_provider_dns_record,
+            delete_provider_dns_record,
+            build_manual_dns_guide,
+            provision_domain_nginx_and_ssl,
+            list_external_tunnels,
+            setup_external_tunnel,
+            set_external_tunnel_enabled,
+            delete_external_tunnel,
+            get_external_tunnel_logs,
             get_ai_config,
             save_ai_config,
             ai_chat,
             execute_ai_action,
             get_agent_binary_paths,
             check_latest_release,
+            get_ota_state,
+            check_for_ota_update,
+            download_ota_update,
+            install_ota_update,
+            skip_ota_version,
         ])
         .run(tauri::generate_context!())
         .expect("error while running CloudLab desktop application");

@@ -25,6 +25,9 @@ export interface AppSettings {
   notificationsEnabled: boolean;
   autoCleanupFailed: boolean;
   onboardingCompleted: boolean;
+  autoCheckUpdates?: boolean;
+  autoDownloadUpdates?: boolean;
+  skippedUpdateVersion?: string;
 }
 
 export interface HostSystemInfo {
@@ -641,4 +644,81 @@ export interface AiProposedAction {
 export interface AiChatResponse {
   reply: string;
   proposedActions: AiProposedAction[];
+}
+
+export interface OtaUpdateState {
+  status: "idle" | "checking" | "up_to_date" | "available" | "downloading" | "ready" | "installing" | "error" | string;
+  currentVersion: string;
+  latestVersion: string | null;
+  pubDate: string | null;
+  releaseUrl: string;
+  changelog: string;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number;
+  otaSigned: boolean;
+  autoDownload: boolean;
+  lastCheckedAt: string | null;
+  error: string | null;
+  activeTasksWarning: string | null;
+}
+
+export interface DnsProviderStatus {
+  provider: "porkbun" | "digitalocean" | "namecheap" | "godaddy" | string;
+  connected: boolean;
+  label: string;
+}
+
+export interface ProviderDnsRecord {
+  id: string;
+  provider: string;
+  domain: string;
+  recordType: string;
+  name: string;
+  content: string;
+  ttl: number;
+}
+
+export interface ManualDnsRecordRow {
+  recordType: string;
+  host: string;
+  fqdn: string;
+  value: string;
+  ttl: string;
+  purpose: string;
+}
+
+export interface ManualDnsGuide {
+  provider: string;
+  providerLabel: string;
+  dashboardUrl: string;
+  accessMode: string;
+  summary: string;
+  steps: string[];
+  nsSwitchTip: string;
+  records: ManualDnsRecordRow[];
+}
+
+export interface ExternalTunnelRecord {
+  id: string;
+  dropletId: string;
+  provider: "tailscale_funnel" | "ngrok" | "pinggy" | "custom_relay" | "local_domain" | string;
+  name: string;
+  customDomain: string | null;
+  publicUrl: string;
+  cnameTarget: string | null;
+  targetPort: number;
+  status: string;
+  serviceName: string;
+  notes: string;
+  createdAt: string;
+}
+
+export interface TlsCertResult {
+  domain: string;
+  issued: boolean;
+  issuer: string;
+  validUntil: string | null;
+  autoRenewEnabled: boolean;
+  detail: string;
 }

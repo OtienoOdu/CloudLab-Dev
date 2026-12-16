@@ -433,11 +433,31 @@ Var AddPathState
 
 Page custom PageChooseComponents PageLeaveChooseComponents
 
+Function LoadSavedComponentStates
+  ${If} $InstallMcpState == ""
+    ReadRegStr $InstallMcpState SHCTX "${MANUPRODUCTKEY}" "InstallMcp"
+    ${If} $InstallMcpState == ""
+      StrCpy $InstallMcpState ${BST_CHECKED}
+    ${EndIf}
+  ${EndIf}
+  ${If} $InstallCliState == ""
+    ReadRegStr $InstallCliState SHCTX "${MANUPRODUCTKEY}" "InstallCli"
+    ${If} $InstallCliState == ""
+      StrCpy $InstallCliState ${BST_CHECKED}
+    ${EndIf}
+  ${EndIf}
+  ${If} $AddPathState == ""
+    ReadRegStr $AddPathState SHCTX "${MANUPRODUCTKEY}" "AddPath"
+    ${If} $AddPathState == ""
+      StrCpy $AddPathState ${BST_CHECKED}
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
 Function PageChooseComponents
+  Call LoadSavedComponentStates
   ${If} $PassiveMode = 1
-    StrCpy $InstallMcpState ${BST_CHECKED}
-    StrCpy $InstallCliState ${BST_CHECKED}
-    StrCpy $AddPathState ${BST_CHECKED}
+  ${OrIf} $UpdateMode = 1
     Abort
   ${EndIf}
 
@@ -447,16 +467,6 @@ Function PageChooseComponents
   Pop $CompDialog
   ${If} $CompDialog == error
     Abort
-  ${EndIf}
-
-  ${If} $InstallMcpState == ""
-    StrCpy $InstallMcpState ${BST_CHECKED}
-  ${EndIf}
-  ${If} $InstallCliState == ""
-    StrCpy $InstallCliState ${BST_CHECKED}
-  ${EndIf}
-  ${If} $AddPathState == ""
-    StrCpy $AddPathState ${BST_CHECKED}
   ${EndIf}
 
   ; 1. Desktop App (Required)
@@ -778,22 +788,23 @@ Section Install
     File /a "/oname={{this.[1]}}" "{{no-escape @key}}"
   {{/each}}
 
-  ; Copy optional agent & CLI binaries based on user component selection
+  ; Copy optional agent & CLI binaries based on user component selection (preserved across OTA updates)
+  Call LoadSavedComponentStates
   ${If} $InstallCliState == ${BST_CHECKED}
-  ${OrIf} $PassiveMode = 1
-  ${OrIf} ${Silent}
     File /a "/oname=cloudlab-cli.exe" "..\..\cloudlab-cli.exe"
   ${Else}
     Delete "$INSTDIR\cloudlab-cli.exe"
   ${EndIf}
 
   ${If} $InstallMcpState == ${BST_CHECKED}
-  ${OrIf} $PassiveMode = 1
-  ${OrIf} ${Silent}
     File /a "/oname=cloudlab-mcp.exe" "..\..\cloudlab-mcp.exe"
   ${Else}
     Delete "$INSTDIR\cloudlab-mcp.exe"
   ${EndIf}
+
+  WriteRegStr SHCTX "${MANUPRODUCTKEY}" "InstallCli" "$InstallCliState"
+  WriteRegStr SHCTX "${MANUPRODUCTKEY}" "InstallMcp" "$InstallMcpState"
+  WriteRegStr SHCTX "${MANUPRODUCTKEY}" "AddPath" "$AddPathState"
 
   ${If} $AddPathState == ${BST_CHECKED}
     ReadRegStr $R8 HKCU "Environment" "Path"

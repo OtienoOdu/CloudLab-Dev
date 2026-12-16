@@ -18,26 +18,31 @@ import type {
   CreateProjectRequest,
   DeploymentLogEvent,
   DeploymentRecord,
+  DnsProviderStatus,
   DomainRecord,
   DomainVerificationResult,
   DoPreflightResult,
   Droplet,
   DropletStatusEvent,
+  ExternalTunnelRecord,
   HostSystemInfo,
   ImageDownloadProgress,
   ImportPreviewResult,
   LearningProgressRecord,
   LessonValidationResult,
+  ManualDnsGuide,
   MetricsSample,
   NginxConfigRequest,
   NginxValidationResult,
   OsImageDefinition,
+  OtaUpdateState,
   PortForward,
   PreflightDiagnostics,
   ProjectDeploymentRecord,
   ProjectEnvVar,
   ProjectRecord,
   ProjectServiceConfig,
+  ProviderDnsRecord,
   ProvisionLogEvent,
   ResourceValidationResult,
   SimulatedResource,
@@ -45,6 +50,7 @@ import type {
   SshKeyRecord,
   TerminalOutputEvent,
   TerminalStatusEvent,
+  TlsCertResult,
   TransferProgressEvent,
   UfwStatus,
   UpdateProjectSettingsRequest,
@@ -515,6 +521,109 @@ export const api = {
         notes: string;
       }>("check_latest_release")
     ),
+
+  // v1.1 OTA Automatic Updates
+  getOtaState: () => assertDesktop(() => invoke<OtaUpdateState>("get_ota_state")),
+  checkForOtaUpdate: () => assertDesktop(() => invoke<OtaUpdateState>("check_for_ota_update")),
+  downloadOtaUpdate: () => assertDesktop(() => invoke<OtaUpdateState>("download_ota_update")),
+  installOtaUpdate: (force = false) =>
+    assertDesktop(() => invoke<void>("install_ota_update", { force })),
+  skipOtaVersion: (version: string) =>
+    assertDesktop(() => invoke<OtaUpdateState>("skip_ota_version", { version })),
+
+  // v1.1 Multi-Registrar DNS & Automated Let's Encrypt SSL
+  listDnsProviderStatuses: () =>
+    assertDesktop(() => invoke<DnsProviderStatus[]>("list_dns_provider_statuses")),
+  saveDnsProviderCredentials: (provider: string, apiKey: string, apiSecret?: string | null) =>
+    assertDesktop(() =>
+      invoke<string>("save_dns_provider_credentials", {
+        provider,
+        apiKey,
+        apiSecret: apiSecret ?? null,
+      })
+    ),
+  listProviderDnsRecords: (provider: string, domain: string) =>
+    assertDesktop(() =>
+      invoke<ProviderDnsRecord[]>("list_provider_dns_records", { provider, domain })
+    ),
+  upsertProviderDnsRecord: (
+    provider: string,
+    domain: string,
+    recordType: string,
+    name: string,
+    content: string,
+    ttl?: number
+  ) =>
+    assertDesktop(() =>
+      invoke<string>("upsert_provider_dns_record", {
+        provider,
+        domain,
+        recordType,
+        name,
+        content,
+        ttl: ttl ?? 600,
+      })
+    ),
+  deleteProviderDnsRecord: (provider: string, domain: string, recordId: string) =>
+    assertDesktop(() =>
+      invoke<void>("delete_provider_dns_record", { provider, domain, recordId })
+    ),
+  buildManualDnsGuide: (
+    provider: string,
+    rootDomain: string,
+    accessMode: string,
+    hostnames: [string, number][],
+    targetValue: string
+  ) =>
+    assertDesktop(() =>
+      invoke<ManualDnsGuide>("build_manual_dns_guide", {
+        provider,
+        rootDomain,
+        accessMode,
+        hostnames,
+        targetValue,
+      })
+    ),
+  provisionDomainNginxAndSsl: (
+    dropletId: string,
+    rootDomain: string,
+    hostnames: [string, number][],
+    enableLetsEncrypt: boolean,
+    certbotEmail?: string | null
+  ) =>
+    assertDesktop(() =>
+      invoke<TlsCertResult>("provision_domain_nginx_and_ssl", {
+        dropletId,
+        rootDomain,
+        hostnames,
+        enableLetsEncrypt,
+        certbotEmail: certbotEmail ?? null,
+      })
+    ),
+
+  // v1.1 Zero-Cloudflare Tunnels & Local Custom Domains
+  listExternalTunnels: () =>
+    assertDesktop(() => invoke<ExternalTunnelRecord[]>("list_external_tunnels")),
+  setupExternalTunnel: (params: {
+    dropletId: string;
+    provider: string;
+    name: string;
+    targetPort: number;
+    customDomain?: string | null;
+    authToken?: string | null;
+    relayHost?: string | null;
+    relayUser?: string | null;
+    relayRemotePort?: number | null;
+  }) =>
+    assertDesktop(() => invoke<ExternalTunnelRecord>("setup_external_tunnel", params)),
+  setExternalTunnelEnabled: (tunnelId: string, enabled: boolean) =>
+    assertDesktop(() =>
+      invoke<ExternalTunnelRecord>("set_external_tunnel_enabled", { tunnelId, enabled })
+    ),
+  deleteExternalTunnel: (tunnelId: string) =>
+    assertDesktop(() => invoke<void>("delete_external_tunnel", { tunnelId })),
+  getExternalTunnelLogs: (tunnelId: string) =>
+    assertDesktop(() => invoke<string>("get_external_tunnel_logs", { tunnelId })),
 };
 
 export const events = {
@@ -553,5 +662,9 @@ export const events = {
   onMetricsUpdated: (cb: (e: MetricsSample) => void): Promise<UnlistenFn> =>
     isTauriRuntime()
       ? listen<MetricsSample>("metrics-updated", (ev) => cb(ev.payload))
+      : Promise.resolve(() => {}),
+  onOtaUpdateState: (cb: (e: OtaUpdateState) => void): Promise<UnlistenFn> =>
+    isTauriRuntime()
+      ? listen<OtaUpdateState>("ota-update-state", (ev) => cb(ev.payload))
       : Promise.resolve(() => {}),
 };

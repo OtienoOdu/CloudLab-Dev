@@ -50,6 +50,10 @@ impl DropletStatus {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -66,6 +70,12 @@ pub struct AppSettings {
     pub notifications_enabled: bool,
     pub auto_cleanup_failed: bool,
     pub onboarding_completed: bool,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+    #[serde(default = "default_true")]
+    pub auto_download_updates: bool,
+    #[serde(default)]
+    pub skipped_update_version: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -785,4 +795,99 @@ pub struct AiProposedAction {
 pub struct AiChatResponse {
     pub reply: String,
     pub proposed_actions: Vec<AiProposedAction>,
+}
+
+// --- OTA Automatic Updates ---
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OtaUpdateState {
+    pub status: String, // "idle" | "checking" | "up_to_date" | "available" | "downloading" | "ready" | "installing" | "error"
+    pub current_version: String,
+    pub latest_version: Option<String>,
+    pub pub_date: Option<String>,
+    pub release_url: String,
+    pub changelog: String,
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub percent: f64,
+    pub ota_signed: bool,
+    pub auto_download: bool,
+    pub last_checked_at: Option<String>,
+    pub error: Option<String>,
+    pub active_tasks_warning: Option<String>,
+}
+
+// --- Multi-Registrar DNS & Zero-Cloudflare Tunnels ---
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DnsProviderStatus {
+    pub provider: String, // "porkbun" | "digitalocean" | "namecheap" | "godaddy"
+    pub connected: bool,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderDnsRecord {
+    pub id: String,
+    pub provider: String,
+    pub domain: String,
+    pub record_type: String,
+    pub name: String,
+    pub content: String,
+    pub ttl: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManualDnsRecordRow {
+    pub record_type: String,
+    pub host: String,
+    pub fqdn: String,
+    pub value: String,
+    pub ttl: String,
+    pub purpose: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManualDnsGuide {
+    pub provider: String,
+    pub provider_label: String,
+    pub dashboard_url: String,
+    pub access_mode: String,
+    pub summary: String,
+    pub steps: Vec<String>,
+    pub ns_switch_tip: String,
+    pub records: Vec<ManualDnsRecordRow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalTunnelRecord {
+    pub id: String,
+    pub droplet_id: String,
+    pub provider: String, // "tailscale_funnel" | "ngrok" | "pinggy" | "custom_relay" | "local_domain"
+    pub name: String,
+    pub custom_domain: Option<String>,
+    pub public_url: String,
+    pub cname_target: Option<String>,
+    pub target_port: u16,
+    pub status: String, // "connected" | "paused" | "pending_auth" | "pending_dns" | "error"
+    pub service_name: String,
+    pub notes: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TlsCertResult {
+    pub domain: String,
+    pub issued: bool,
+    pub issuer: String,
+    pub valid_until: Option<String>,
+    pub auto_renew_enabled: bool,
+    pub detail: String,
 }

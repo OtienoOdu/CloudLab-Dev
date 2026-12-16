@@ -54,7 +54,13 @@ param(
     [string]$AzureCertProfile = "",
 
     # Optional: sign inner binaries before NSIS bundling (-PreBundle) or sign installer + all artifacts
-    [switch]$PreBundle
+    [switch]$PreBundle,
+
+    # Optional: Ed25519 OTA updater signing & latest.json manifest generation
+    [string]$OtaKeyPath = "",
+    [string]$OtaKeyPassword = "",
+    [string]$NotesFile = "",
+    [string]$RepoSlug = "OtienoOdu/CloudLab"
 )
 
 Set-StrictMode -Version Latest
@@ -230,4 +236,62 @@ if (-not $PreBundle) {
     [System.IO.File]::WriteAllLines($OutputChecksums, $lines, [System.Text.UTF8Encoding]::new($false))
     Write-Host "`n[checksums] Wrote $OutputChecksums" -ForegroundColor Green
     $lines | ForEach-Object { Write-Host "  $_" }
+
+    # Generate Ed25519 OTA signature (.sig) + Tauri v2 latest.json manifest
+    $setupExe = Join-Path $ReleaseDir ("bundle\nsis\CloudLab_{0}_x64-setup.exe" -f $Version)
+    if (Test-Path $setupExe) {
+        $sigFile = "$setupExe.sig"
+        if (-not [string]::IsNullOrWhiteSpace($OtaKeyPath) -and (Test-Path $OtaKeyPath)) {
+            Write-Host "`n[ota] Signing $setupExe with Ed25519 OTA key..." -ForegroundColor Cyan
+            $signArgs = @("tauri", "signer", "sign", "-f", $OtaKeyPath)
+            if (-not [string]::IsNullOrWhiteSpace($OtaKeyPassword)) {
+                $signArgs += @("-p", $OtaKeyPassword)
+            }
+            $signArgs += @($setupExe)
+            Push-Location $RepoRoot
+            try {
+                & npx @signArgs
+                if ($LASTEXITCODE -ne 0) { throw "npx tauri signer sign failed (exit $LASTEXITCODE)" }
+            } finally {
+                Pop-Location
+            }
+        } elseif ($env:TAURI_SIGNING_PRIVATE_KEY -and ($Mode -ne "checksums-only" -or -not (Test-Path $sigFile))) {
+            Write-Host "`n[ota] Signing $setupExe with TAURI_SIGNING_PRIVATE_KEY..." -ForegroundColor Cyan
+            $signArgs = @("tauri", "signer", "sign", "-k", $env:TAURI_SIGNING_PRIVATE_KEY)
+            if ($env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) {
+                $signArgs += @("-p", $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD)
+            }
+            $signArgs += @($setupExe)
+            Push-Location $RepoRoot
+            try {
+                & npx @signArgs
+                if ($LASTEXITCODE -ne 0) { throw "npx tauri signer sign failed (exit $LASTEXITCODE)" }
+            } finally {
+                Pop-Location
+            }
+        }
+
+        if (Test-Path $sigFile) {
+            $sigContent = (Get-Content $sigFile -Raw).Trim()
+            $notes = "CloudLab v$Version release. See https://github.com/$RepoSlug/releases/tag/v$Version for full release notes."
+            if (-not [string]::IsNullOrWhiteSpace($NotesFile) -and (Test-Path $NotesFile)) {
+                $notes = (Get-Content $NotesFile -Raw).Trim()
+            }
+            $manifest = [ordered]@{
+                version   = $Version
+                notes     = $notes
+                pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+                platforms = [ordered]@{
+                    "windows-x86_64" = [ordered]@{
+                        signature = $sigContent
+                        url       = "https://github.com/$RepoSlug/releases/download/v$Version/CloudLab_${Version}_x64-setup.exe"
+                    }
+                }
+            }
+            $latestJsonPath = Join-Path $checksumDir "latest.json"
+            $jsonStr = $manifest | ConvertTo-Json -Depth 6
+            [System.IO.File]::WriteAllText($latestJsonPath, $jsonStr, [System.Text.UTF8Encoding]::new($false))
+            Write-Host "[ota] Wrote signed OTA manifest: $latestJsonPath" -ForegroundColor Green
+        }
+    }
 }

@@ -6,6 +6,7 @@
 use cloudlab_lib::cloudflare;
 use cloudlab_lib::crypto;
 use cloudlab_lib::db::Database;
+use cloudlab_lib::dns_providers;
 use cloudlab_lib::fullstack_deploy::{self, DeploymentCoordinator};
 use cloudlab_lib::keys;
 use cloudlab_lib::models::{CreateDropletRequest, DropletStatus, ProjectEnvVar, ProjectRecord, ProjectServiceConfig};
@@ -14,6 +15,7 @@ use cloudlab_lib::projects;
 use cloudlab_lib::provisioner::{self, ProvisionCoordinator};
 use cloudlab_lib::ssh;
 use cloudlab_lib::system;
+use cloudlab_lib::tunnels;
 use cloudlab_lib::validation;
 use cloudlab_lib::vbox::VBoxEngine;
 use chrono::Utc;
@@ -23,26 +25,28 @@ use uuid::Uuid;
 
 fn print_help() {
     println!(
-        r#"CloudLab CLI v1.0.0 — Headless Automation for Local Ubuntu Droplets & Deployments
-
-USAGE:
-  cloudlab-cli diagnostics
-  cloudlab-cli droplet list
-  cloudlab-cli droplet create <name> [--vcpus 2] [--ram 4096] [--disk 40] [--wait]
-  cloudlab-cli droplet exec <droplet> "<linux-command>" [--timeout 180]
-  cloudlab-cli harden <droplet>
-  cloudlab-cli project list
-  cloudlab-cli project import <name> <folder-path> [--droplet <name>]
-  cloudlab-cli project load-env <project> <env-file-path> [--env production]
-  cloudlab-cli project set-env <project> <KEY> <VALUE> [--env production] [--secret]
-  cloudlab-cli project doctor <project>
-  cloudlab-cli project deploy <project> <droplet> [--wait]
-  cloudlab-cli tunnel <pause|resume> <droplet>
-  cloudlab-cli domain verify <domain> [--droplet <droplet>]
-  cloudlab-cli preflight <droplet>
-  cloudlab-cli swap <droplet> [size-gb]
-  cloudlab-cli reboot-test <droplet>
-"#
+        "CloudLab CLI v{} — Headless Automation for Local Ubuntu Droplets & Deployments\n\n\
+USAGE:\n\
+  cloudlab-cli diagnostics\n\
+  cloudlab-cli droplet list\n\
+  cloudlab-cli droplet create <name> [--vcpus 2] [--ram 4096] [--disk 40] [--docker] [--wait]\n\
+  cloudlab-cli droplet exec <droplet> \"<linux-command>\" [--timeout 180]\n\
+  cloudlab-cli harden <droplet>\n\
+  cloudlab-cli project list\n\
+  cloudlab-cli project import <name> <folder-path> [--droplet <name>]\n\
+  cloudlab-cli project load-env <project> <env-file-path> [--env production]\n\
+  cloudlab-cli project set-env <project> <KEY> <VALUE> [--env production] [--secret]\n\
+  cloudlab-cli project doctor <project>\n\
+  cloudlab-cli project deploy <project> <droplet> [--wait]\n\
+  cloudlab-cli tunnel <pause|resume> <droplet>\n\
+  cloudlab-cli tunnel external <droplet> <local_domain|tailscale_funnel|ngrok|pinggy|custom_relay> <name> [--port 80] [--domain example.com]\n\
+  cloudlab-cli domain verify <domain> [--droplet <droplet>] [--mode cloudflare_tunnel|public_ip|local_domain]\n\
+  cloudlab-cli domain dns-guide <provider> <domain> [--mode public_ip|ngrok|cloudflare_tunnel|local_domain] [--target <ip-or-cname>]\n\
+  cloudlab-cli domain nginx-ssl <droplet> <domain> [--port 80] [--ssl] [--email admin@domain.com]\n\
+  cloudlab-cli preflight <droplet>\n\
+  cloudlab-cli swap <droplet> [size-gb]\n\
+  cloudlab-cli reboot-test <droplet>",
+        env!("CARGO_PKG_VERSION")
     );
 }
 
@@ -195,21 +199,52 @@ async fn main() {
         }
         "tunnel" => {
             let action = args.get(1).map(String::as_str).unwrap_or("");
-            let q = args.get(2).map(String::as_str).unwrap_or("");
-            let enabled = match action {
-                "resume" | "start" | "enable" => Ok(true),
-                "pause" | "stop" | "disable" => Ok(false),
-                _ => Err("Usage: cloudlab-cli tunnel <pause|resume> <droplet>".to_string()),
-            };
-            match enabled {
-                Ok(en) => {
-                    let target = find_droplet_id(&db, q).unwrap_or_else(|_| q.to_string());
-                    cloudflare::set_tunnel_enabled(&db, &target, en)
-                        .await
-                        .map(|t| serde_json::to_value(t).unwrap())
-                        .map_err(|e| e.to_string())
+            if action == "external" {
+                let dq = args.get(2).map(String::as_str).unwrap_or("");
+                let prov = args.get(3).map(String::as_str).unwrap_or("local_domain").to_string();
+                let name = args.get(4).map(String::as_str).unwrap_or("tunnel").to_string();
+                let port: u16 = flag_val(&args, "--port").and_then(|v| v.parse().ok()).unwrap_or(80);
+                let dom = flag_val(&args, "--domain");
+                let relay_host = flag_val(&args, "--relay-host");
+                let relay_user = flag_val(&args, "--relay-user");
+                let relay_port = flag_val(&args, "--relay-port").and_then(|v| v.parse().ok());
+                match find_droplet_id(&db, dq) {
+                    Ok(did) => tunnels::setup_external_tunnel(
+                        &db,
+                        tunnels::SetupExternalTunnelParams {
+                            droplet_id: did,
+                            provider: prov,
+                            name,
+                            target_port: port,
+                            custom_domain: dom,
+                            auth_token: None,
+                            relay_host,
+                            relay_user,
+                            relay_remote_port: relay_port,
+                        },
+                    )
+                    .await
+                    .map(|r| serde_json::to_value(r).unwrap())
+                    .map_err(|e| e.to_string()),
+                    Err(e) => Err(e),
                 }
-                Err(e) => Err(e),
+            } else {
+                let q = args.get(2).map(String::as_str).unwrap_or("");
+                let enabled = match action {
+                    "resume" | "start" | "enable" => Ok(true),
+                    "pause" | "stop" | "disable" => Ok(false),
+                    _ => Err("Usage: cloudlab-cli tunnel <pause|resume|external> ...".to_string()),
+                };
+                match enabled {
+                    Ok(en) => {
+                        let target = find_droplet_id(&db, q).unwrap_or_else(|_| q.to_string());
+                        cloudflare::set_tunnel_enabled(&db, &target, en)
+                            .await
+                            .map(|t| serde_json::to_value(t).unwrap())
+                            .map_err(|e| e.to_string())
+                    }
+                    Err(e) => Err(e),
+                }
             }
         }
         "project" => match args.get(1).map(String::as_str) {
@@ -393,12 +428,43 @@ async fn main() {
             Some("verify") => {
                 let dom = args.get(2).map(String::as_str).unwrap_or("");
                 let did = flag_val(&args, "--droplet").and_then(|q| find_droplet_id(&db, &q).ok());
-                cloudflare::verify_domain_end_to_end(&db, dom, did.as_deref(), "cloudflare_tunnel")
+                let mode = flag_val(&args, "--mode").unwrap_or_else(|| "cloudflare_tunnel".into());
+                cloudflare::verify_domain_end_to_end(&db, dom, did.as_deref(), &mode)
                     .await
                     .map(|r| serde_json::to_value(r).unwrap())
                     .map_err(|e| e.to_string())
             }
-            _ => Err("Unknown domain subcommand. Try: verify <domain>".into()),
+            Some("dns-guide") => {
+                let prov = args.get(2).map(String::as_str).unwrap_or("namecheap");
+                let dom = args.get(3).map(String::as_str).unwrap_or("example.com");
+                let mode = flag_val(&args, "--mode").unwrap_or_else(|| "public_ip".into());
+                let target = flag_val(&args, "--target").unwrap_or_default();
+                dns_providers::build_manual_dns_guide(prov, dom, &mode, &[(dom.to_string(), 80)], &target)
+                    .map(|g| serde_json::to_value(g).unwrap())
+                    .map_err(|e| e.to_string())
+            }
+            Some("nginx-ssl") => {
+                let dq = args.get(2).map(String::as_str).unwrap_or("");
+                let dom = args.get(3).map(String::as_str).unwrap_or("");
+                let port: u16 = flag_val(&args, "--port").and_then(|v| v.parse().ok()).unwrap_or(80);
+                let enable_ssl = args.iter().any(|a| a == "--ssl");
+                let email = flag_val(&args, "--email");
+                match find_droplet_id(&db, dq) {
+                    Ok(did) => dns_providers::provision_domain_nginx_and_ssl(
+                        &db,
+                        &did,
+                        dom,
+                        &[(dom.to_string(), port)],
+                        enable_ssl,
+                        email.as_deref(),
+                    )
+                    .await
+                    .map(|r| serde_json::to_value(r).unwrap())
+                    .map_err(|e| e.to_string()),
+                    Err(e) => Err(e),
+                }
+            }
+            _ => Err("Unknown domain subcommand. Try: verify, dns-guide, nginx-ssl".into()),
         },
         "preflight" => {
             let q = args.get(1).map(String::as_str).unwrap_or("");

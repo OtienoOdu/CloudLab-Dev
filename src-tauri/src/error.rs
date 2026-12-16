@@ -41,6 +41,9 @@ pub enum CloudLabError {
 
     #[error("Network error: {0}")]
     Network(String),
+
+    #[error("{0}")]
+    External(String),
 }
 
 #[derive(Debug, Serialize)]
@@ -69,6 +72,7 @@ impl Serialize for CloudLabError {
             CloudLabError::NotFound(_) => "NOT_FOUND",
             CloudLabError::Io(_) => "IO_ERROR",
             CloudLabError::Network(_) => "NETWORK_ERROR",
+            CloudLabError::External(_) => "EXTERNAL_ERROR",
         };
         let payload = ErrorPayload {
             code: code.to_string(),

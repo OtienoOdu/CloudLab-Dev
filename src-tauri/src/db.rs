@@ -1,7 +1,8 @@
 use crate::error::{AppResult, CloudLabError};
 use crate::models::{
     ActivityEvent, AppSettings, CachedImageInfo, CloudFirewallRule, CloudflareTunnelRecord,
-    DeploymentRecord, DomainRecord, Droplet, DropletStatus, LearningProgressRecord, MetricsSample,
+    DeploymentRecord, DomainRecord, Droplet, DropletStatus, ExternalTunnelRecord,
+    LearningProgressRecord, MetricsSample,
     PortForward, ProcessInfo, ProjectDeploymentRecord, ProjectEnvVar, ProjectRecord,
     ProjectServiceConfig, SimulatedResource, SnapshotRecord, SshKeyRecord, VolumeRecord,
 };
@@ -308,6 +309,21 @@ impl Database {
                 created_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS external_tunnels (
+                id TEXT PRIMARY KEY,
+                droplet_id TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                name TEXT NOT NULL,
+                custom_domain TEXT,
+                public_url TEXT NOT NULL,
+                cname_target TEXT,
+                target_port INTEGER NOT NULL DEFAULT 80,
+                status TEXT NOT NULL DEFAULT 'connected',
+                service_name TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS cloudflare_tunnels (
                 id TEXT PRIMARY KEY,
                 droplet_id TEXT NOT NULL,
@@ -477,12 +493,19 @@ impl Database {
             onboarding_completed: get_val("onboarding_completed")
                 .map(|v| v == "true")
                 .unwrap_or(false),
+            auto_check_updates: get_val("auto_check_updates")
+                .map(|v| v == "true")
+                .unwrap_or(true),
+            auto_download_updates: get_val("auto_download_updates")
+                .map(|v| v == "true")
+                .unwrap_or(true),
+            skipped_update_version: get_val("skipped_update_version").unwrap_or_default(),
         })
     }
 
     pub fn save_settings(&self, s: &AppSettings) -> AppResult<()> {
         let conn = self.conn()?;
-        let pairs: [(&str, String); 13] = [
+        let pairs: [(&str, String); 16] = [
             ("vbox_manage_path", s.vbox_manage_path.clone()),
             ("vm_storage_dir", s.vm_storage_dir.clone()),
             ("image_cache_dir", s.image_cache_dir.clone()),
@@ -499,6 +522,9 @@ impl Database {
             ("notifications_enabled", s.notifications_enabled.to_string()),
             ("auto_cleanup_failed", s.auto_cleanup_failed.to_string()),
             ("onboarding_completed", s.onboarding_completed.to_string()),
+            ("auto_check_updates", s.auto_check_updates.to_string()),
+            ("auto_download_updates", s.auto_download_updates.to_string()),
+            ("skipped_update_version", s.skipped_update_version.clone()),
         ];
         for (k, v) in pairs {
             conn.execute(
@@ -1978,9 +2004,82 @@ impl Database {
         Ok(())
     }
 
+    pub fn upsert_external_tunnel(&self, t: &ExternalTunnelRecord) -> AppResult<()> {
+        let conn = self.conn()?;
+        conn.execute(
+            "INSERT INTO external_tunnels
+             (id, droplet_id, provider, name, custom_domain, public_url, cname_target, target_port, status, service_name, notes, created_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
+             ON CONFLICT(id) DO UPDATE SET
+               custom_domain = excluded.custom_domain,
+               public_url = excluded.public_url,
+               cname_target = excluded.cname_target,
+               target_port = excluded.target_port,
+               status = excluded.status,
+               service_name = excluded.service_name,
+               notes = excluded.notes",
+            params![
+                t.id,
+                t.droplet_id,
+                t.provider,
+                t.name,
+                t.custom_domain,
+                t.public_url,
+                t.cname_target,
+                t.target_port,
+                t.status,
+                t.service_name,
+                t.notes,
+                t.created_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_external_tunnels(&self) -> AppResult<Vec<ExternalTunnelRecord>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, droplet_id, provider, name, custom_domain, public_url, cname_target, target_port, status, service_name, notes, created_at
+             FROM external_tunnels ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(ExternalTunnelRecord {
+                id: r.get(0)?,
+                droplet_id: r.get(1)?,
+                provider: r.get(2)?,
+                name: r.get(3)?,
+                custom_domain: r.get(4)?,
+                public_url: r.get(5)?,
+                cname_target: r.get(6)?,
+                target_port: r.get(7)?,
+                status: r.get(8)?,
+                service_name: r.get(9)?,
+                notes: r.get(10)?,
+                created_at: r.get(11)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn update_external_tunnel_status(&self, id: &str, status: &str) -> AppResult<()> {
+        let conn = self.conn()?;
+        conn.execute(
+            "UPDATE external_tunnels SET status = ?1 WHERE id = ?2",
+            params![status, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_external_tunnel(&self, id: &str) -> AppResult<()> {
+        let conn = self.conn()?;
+        conn.execute("DELETE FROM external_tunnels WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
     pub fn delete_tunnels_and_domains_for_droplet(&self, droplet_id: &str) -> AppResult<()> {
         let conn = self.conn()?;
         conn.execute("DELETE FROM cloudflare_tunnels WHERE droplet_id = ?1", params![droplet_id])?;
+        conn.execute("DELETE FROM external_tunnels WHERE droplet_id = ?1", params![droplet_id])?;
         conn.execute("DELETE FROM domains WHERE droplet_id = ?1", params![droplet_id])?;
         Ok(())
     }
