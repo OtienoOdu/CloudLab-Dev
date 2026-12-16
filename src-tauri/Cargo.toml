@@ -1,6 +1,6 @@
 [package]
 name = "cloudlab"
-version = "1.3.0"
+version = "1.4.0"
 default-run = "cloudlab"
 description = "CloudLab — Native Desktop Cloud Infrastructure Simulator & Local Deployment Platform"
 authors = ["CloudLab Contributors"]
@@ -25,6 +25,11 @@ path = "src/bin/cloudlab_cli.rs"
 [[test]]
 name = "ai_harness_tests"
 path = "tests/ai_harness_tests.rs"
+harness = false
+
+[[test]]
+name = "mobile_bridge_tests"
+path = "tests/mobile_bridge_tests.rs"
 harness = false
 
 [build-dependencies]
@@ -61,3 +66,8 @@ flate2 = "1"
 tar = "0.4"
 base64 = "0.22"
 zeroize = "1.8"
+axum = { version = "0.8", features = ["ws", "json"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+p256 = { version = "0.13", features = ["ecdsa", "ecdh", "pkcs8", "pem"] }
+aes-gcm = "0.10"
+rand = "0.8"

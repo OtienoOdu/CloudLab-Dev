@@ -1027,3 +1027,76 @@ pub struct TlsCertResult {
     pub auto_renew_enabled: bool,
     pub detail: String,
 }
+
+// --- v1.4 Mobile Companion Bridge & Cryptographic Device Pairing ---
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileBridgeConfig {
+    pub enabled: bool,
+    pub port: u16,
+    pub bind_lan: bool,
+    pub custom_public_url: String,
+    pub relay_url: String,
+    pub desktop_id: String,
+    pub desktop_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileBridgeStatus {
+    pub running: bool,
+    pub port: u16,
+    pub desktop_id: String,
+    pub desktop_name: String,
+    pub desktop_public_key_spki: String,
+    pub lan_urls: Vec<String>,
+    pub tailscale_url: Option<String>,
+    pub custom_public_url: String,
+    pub relay_url: String,
+    pub relay_connected: bool,
+    pub paired_count: usize,
+    pub active_ws_clients: usize,
+    pub last_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairedMobileDevice {
+    pub id: String,
+    pub name: String,
+    pub platform: String, // "ios" | "android" | "pwa"
+    pub public_key_spki: String,
+    pub scope: String, // "monitor" | "operator" | "admin"
+    pub allow_ssh: bool,
+    pub allow_destructive: bool,
+    pub last_ip: Option<String>,
+    pub last_seen_at: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobilePairingSessionInfo {
+    pub session_id: String,
+    pub pairing_url: String,
+    pub fallback_urls: Vec<String>,
+    pub scope: String,
+    pub allow_ssh: bool,
+    pub allow_destructive: bool,
+    pub expires_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobilePairingApprovalPrompt {
+    pub session_id: String,
+    pub device_name: String,
+    pub platform: String,
+    pub sas_code: String,
+    pub scope: String,
+    pub allow_ssh: bool,
+    pub allow_destructive: bool,
+    pub remote_ip: String,
+    pub expires_at: String,
+}

@@ -3,9 +3,9 @@ use crate::models::{
     ActivityEvent, AiMessageRecord, AiPendingAction, AiThreadRecord, AiTokenUsage, AiToolTraceItem,
     AiVaultCredentialRequest, AppSettings, CachedImageInfo, CloudFirewallRule,
     CloudflareTunnelRecord, DeploymentRecord, DomainRecord, Droplet, DropletStatus,
-    ExternalTunnelRecord, LearningProgressRecord, MetricsSample, PortForward, ProcessInfo,
-    ProjectDeploymentRecord, ProjectEnvVar, ProjectRecord, ProjectServiceConfig, SimulatedResource,
-    SnapshotRecord, SshKeyRecord, VolumeRecord,
+    ExternalTunnelRecord, LearningProgressRecord, MetricsSample, PairedMobileDevice, PortForward,
+    ProcessInfo, ProjectDeploymentRecord, ProjectEnvVar, ProjectRecord, ProjectServiceConfig,
+    SimulatedResource, SnapshotRecord, SshKeyRecord, VolumeRecord,
 };
 use crate::platform;
 use chrono::Utc;
@@ -357,6 +357,19 @@ impl Database {
                 created_at TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_ai_messages_thread ON ai_messages(thread_id, created_at ASC);
+
+            CREATE TABLE IF NOT EXISTS paired_mobile_devices (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                platform TEXT NOT NULL,
+                public_key_spki TEXT NOT NULL,
+                scope TEXT NOT NULL DEFAULT 'operator',
+                allow_ssh INTEGER NOT NULL DEFAULT 0,
+                allow_destructive INTEGER NOT NULL DEFAULT 0,
+                last_ip TEXT,
+                last_seen_at TEXT,
+                created_at TEXT NOT NULL
+            );
             "#,
         )?;
         // Backwards-compatible v0.2.1 & v0.4.0 column additions on existing SQLite DBs
@@ -2311,6 +2324,120 @@ impl Database {
                 msg.created_at
             ],
         )?;
+        Ok(())
+    }
+
+    // ==================== v1.4 Paired Mobile Companion Devices ====================
+
+    pub fn list_paired_mobile_devices(&self) -> AppResult<Vec<PairedMobileDevice>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, name, platform, public_key_spki, scope, allow_ssh, allow_destructive,
+                    last_ip, last_seen_at, created_at
+             FROM paired_mobile_devices
+             ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(PairedMobileDevice {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                platform: r.get(2)?,
+                public_key_spki: r.get(3)?,
+                scope: r.get(4)?,
+                allow_ssh: r.get::<_, i32>(5)? != 0,
+                allow_destructive: r.get::<_, i32>(6)? != 0,
+                last_ip: r.get(7)?,
+                last_seen_at: r.get(8)?,
+                created_at: r.get(9)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn get_paired_mobile_device(&self, id: &str) -> AppResult<Option<PairedMobileDevice>> {
+        let conn = self.conn()?;
+        Ok(conn
+            .query_row(
+                "SELECT id, name, platform, public_key_spki, scope, allow_ssh, allow_destructive,
+                        last_ip, last_seen_at, created_at
+                 FROM paired_mobile_devices WHERE id = ?1",
+                params![id],
+                |r| {
+                    Ok(PairedMobileDevice {
+                        id: r.get(0)?,
+                        name: r.get(1)?,
+                        platform: r.get(2)?,
+                        public_key_spki: r.get(3)?,
+                        scope: r.get(4)?,
+                        allow_ssh: r.get::<_, i32>(5)? != 0,
+                        allow_destructive: r.get::<_, i32>(6)? != 0,
+                        last_ip: r.get(7)?,
+                        last_seen_at: r.get(8)?,
+                        created_at: r.get(9)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    pub fn upsert_paired_mobile_device(&self, dev: &PairedMobileDevice) -> AppResult<()> {
+        let conn = self.conn()?;
+        conn.execute(
+            "INSERT INTO paired_mobile_devices
+             (id, name, platform, public_key_spki, scope, allow_ssh, allow_destructive, last_ip, last_seen_at, created_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
+             ON CONFLICT(id) DO UPDATE SET
+               name = excluded.name,
+               scope = excluded.scope,
+               allow_ssh = excluded.allow_ssh,
+               allow_destructive = excluded.allow_destructive,
+               last_ip = COALESCE(excluded.last_ip, paired_mobile_devices.last_ip),
+               last_seen_at = COALESCE(excluded.last_seen_at, paired_mobile_devices.last_seen_at)",
+            params![
+                dev.id,
+                dev.name,
+                dev.platform,
+                dev.public_key_spki,
+                dev.scope,
+                if dev.allow_ssh { 1 } else { 0 },
+                if dev.allow_destructive { 1 } else { 0 },
+                dev.last_ip,
+                dev.last_seen_at,
+                dev.created_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_mobile_device_permissions(
+        &self,
+        id: &str,
+        scope: &str,
+        allow_ssh: bool,
+        allow_destructive: bool,
+    ) -> AppResult<PairedMobileDevice> {
+        let conn = self.conn()?;
+        conn.execute(
+            "UPDATE paired_mobile_devices SET scope = ?1, allow_ssh = ?2, allow_destructive = ?3 WHERE id = ?4",
+            params![scope, if allow_ssh { 1 } else { 0 }, if allow_destructive { 1 } else { 0 }, id],
+        )?;
+        drop(conn);
+        self.get_paired_mobile_device(id)?
+            .ok_or_else(|| CloudLabError::NotFound("Paired mobile device not found.".into()))
+    }
+
+    pub fn touch_mobile_device_seen(&self, id: &str, remote_ip: &str) -> AppResult<()> {
+        let conn = self.conn()?;
+        conn.execute(
+            "UPDATE paired_mobile_devices SET last_ip = ?1, last_seen_at = ?2 WHERE id = ?3",
+            params![remote_ip, Utc::now().to_rfc3339(), id],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_paired_mobile_device(&self, id: &str) -> AppResult<()> {
+        let conn = self.conn()?;
+        conn.execute("DELETE FROM paired_mobile_devices WHERE id = ?1", params![id])?;
         Ok(())
     }
 }

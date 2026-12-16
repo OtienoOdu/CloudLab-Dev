@@ -841,3 +841,64 @@ export interface TlsCertResult {
   autoRenewEnabled: boolean;
   detail: string;
 }
+
+export interface MobileBridgeConfig {
+  enabled: boolean;
+  port: number;
+  bindLan: boolean;
+  customPublicUrl: string;
+  relayUrl: string;
+  desktopId: string;
+  desktopName: string;
+}
+
+export interface MobileBridgeStatus {
+  running: boolean;
+  port: number;
+  desktopId: string;
+  desktopName: string;
+  desktopPublicKeySpki: string;
+  lanUrls: string[];
+  tailscaleUrl: string | null;
+  customPublicUrl: string;
+  relayUrl: string;
+  relayConnected: boolean;
+  pairedCount: number;
+  activeWsClients: number;
+  lastError: string | null;
+}
+
+export interface PairedMobileDevice {
+  id: string;
+  name: string;
+  platform: "ios" | "android" | "pwa" | string;
+  publicKeySpki: string;
+  scope: "monitor" | "operator" | "admin" | string;
+  allowSsh: boolean;
+  allowDestructive: boolean;
+  lastIp: string | null;
+  lastSeenAt: string | null;
+  createdAt: string;
+}
+
+export interface MobilePairingSessionInfo {
+  sessionId: string;
+  pairingUrl: string;
+  fallbackUrls: string[];
+  scope: string;
+  allowSsh: boolean;
+  allowDestructive: boolean;
+  expiresAt: string;
+}
+
+export interface MobilePairingApprovalPrompt {
+  sessionId: string;
+  deviceName: string;
+  platform: string;
+  sasCode: string;
+  scope: string;
+  allowSsh: boolean;
+  allowDestructive: boolean;
+  remoteIp: string;
+  expiresAt: string;
+}

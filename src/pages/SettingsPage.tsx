@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Switch } from "@/components/ui/switch";
 import { ChangelogRenderer } from "@/components/updates/UpdateDialog";
+import { MobileCompanionSection } from "@/components/mobile/MobileCompanionSection";
 import { useCloudLabStore } from "@/stores/useCloudLabStore";
 import { api, events, formatApiError, isTauriRuntime } from "@/lib/tauri";
 import type { AppSettings, OtaUpdateState } from "@/types/cloudlab";
@@ -417,7 +418,7 @@ export function SettingsPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="font-semibold text-ink">
-              Software Updates (OTA) — CloudLab v{otaState?.currentVersion ?? "1.3.0"}
+              Software Updates (OTA) — CloudLab v{otaState?.currentVersion ?? "1.4.0"}
             </div>
             <div className="mt-0.5 text-[11px] text-ink-muted">
               Automatically checks <code className="font-mono">OtienoOdu/CloudLab</code> GitHub Releases with Ed25519 signature verification and in-place passive upgrades.
@@ -609,6 +610,9 @@ export function SettingsPage() {
           CloudLab is not affiliated with, endorsed by, or an official product of DigitalOcean, Oracle Corporation, Canonical Ltd., or Cloudflare.
         </p>
       </Card>
+
+      {/* Mobile Companion Remote Access */}
+      <MobileCompanionSection />
 
       {/* Support & Donate to CloudLab (Final Section) */}
       <Card className="p-5 text-xs space-y-4">

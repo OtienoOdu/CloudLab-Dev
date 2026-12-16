@@ -11,6 +11,7 @@ pub mod fullstack_deploy;
 pub mod images;
 pub mod keys;
 pub mod learning;
+pub mod mobile_bridge;
 pub mod models;
 pub mod monitor;
 pub mod platform;
@@ -29,6 +30,7 @@ use chrono::Utc;
 use db::Database;
 use error::{AppResult, CloudLabError};
 use fullstack_deploy::DeploymentCoordinator;
+use mobile_bridge::MobileBridgeManager;
 use models::*;
 use monitor::MonitorCollector;
 use provisioner::ProvisionCoordinator;
@@ -47,6 +49,7 @@ struct AppState {
     monitor: MonitorCollector,
     updater: OtaUpdaterManager,
     ai: AiCoordinator,
+    mobile: MobileBridgeManager,
 }
 
 impl AppState {
@@ -1858,6 +1861,106 @@ async fn execute_ai_action(
     Ok(out.summary)
 }
 
+// --- Mobile Companion Remote Bridge ---
+
+#[tauri::command]
+async fn get_mobile_bridge_config(state: State<'_, AppState>) -> AppResult<MobileBridgeConfig> {
+    mobile_bridge::get_mobile_config(&state.db)
+}
+
+#[tauri::command]
+async fn save_mobile_bridge_config(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    config: MobileBridgeConfig,
+) -> AppResult<MobileBridgeStatus> {
+    let saved = mobile_bridge::save_mobile_config(&state.db, &config)?;
+    if saved.enabled {
+        let ctx = state.tool_context(Some(app));
+        state.mobile.start(ctx, state.ai.clone()).await
+    } else {
+        state.mobile.stop().await;
+        state.mobile.get_status(&state.db)
+    }
+}
+
+#[tauri::command]
+async fn get_mobile_bridge_status(state: State<'_, AppState>) -> AppResult<MobileBridgeStatus> {
+    state.mobile.get_status(&state.db)
+}
+
+#[tauri::command]
+async fn create_mobile_pairing_session(
+    state: State<'_, AppState>,
+    scope: String,
+    allow_ssh: bool,
+    allow_destructive: bool,
+) -> AppResult<MobilePairingSessionInfo> {
+    state
+        .mobile
+        .create_pairing_session(&state.db, &scope, allow_ssh, allow_destructive)
+}
+
+#[tauri::command]
+async fn get_pending_mobile_pairing(
+    state: State<'_, AppState>,
+) -> AppResult<Option<MobilePairingApprovalPrompt>> {
+    Ok(state.mobile.get_pending_pairing_prompt())
+}
+
+#[tauri::command]
+async fn resolve_mobile_pairing(
+    state: State<'_, AppState>,
+    session_id: String,
+    approved: bool,
+) -> AppResult<Option<PairedMobileDevice>> {
+    state
+        .mobile
+        .resolve_pairing_session(&state.db, &session_id, approved)
+}
+
+#[tauri::command]
+async fn list_paired_mobile_devices(
+    state: State<'_, AppState>,
+) -> AppResult<Vec<PairedMobileDevice>> {
+    state.db.list_paired_mobile_devices()
+}
+
+#[tauri::command]
+async fn update_mobile_device_permissions(
+    state: State<'_, AppState>,
+    device_id: String,
+    scope: String,
+    allow_ssh: bool,
+    allow_destructive: bool,
+) -> AppResult<PairedMobileDevice> {
+    let clean_scope = match scope.trim().to_lowercase().as_str() {
+        "monitor" => "monitor",
+        "admin" => "admin",
+        _ => "operator",
+    };
+    state
+        .db
+        .update_mobile_device_permissions(&device_id, clean_scope, allow_ssh, allow_destructive)
+}
+
+#[tauri::command]
+async fn revoke_mobile_device(state: State<'_, AppState>, device_id: String) -> AppResult<()> {
+    state.db.delete_paired_mobile_device(&device_id)?;
+    state
+        .mobile
+        .broadcast_event(serde_json::json!({ "type": "refresh" }));
+    state.db.log_activity(
+        None,
+        None,
+        "mobile_device_revoked",
+        "warning",
+        "Revoked a paired mobile companion device",
+        None,
+    )?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tracing_subscriber::fmt()
@@ -1880,6 +1983,7 @@ pub fn run() {
         monitor: MonitorCollector::new(),
         updater: OtaUpdaterManager::new(auto_dl),
         ai: AiCoordinator::new(),
+        mobile: MobileBridgeManager::new(),
     };
 
     tauri::Builder::default()
@@ -1896,6 +2000,17 @@ pub fn run() {
                 }
             }
             let handle = app.handle().clone();
+            // Auto-start Mobile Companion Bridge ONLY if user previously enabled it
+            let mob_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let st = mob_handle.state::<AppState>();
+                if let Ok(cfg) = mobile_bridge::get_mobile_config(&st.db) {
+                    if cfg.enabled {
+                        let ctx = st.tool_context(Some(mob_handle.clone()));
+                        let _ = st.mobile.start(ctx, st.ai.clone()).await;
+                    }
+                }
+            });
             // Background OTA update checker (10s after boot, then every 6 hours)
             let ota_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -2061,6 +2176,15 @@ pub fn run() {
             ai_save_provider_credential,
             ai_chat,
             execute_ai_action,
+            get_mobile_bridge_config,
+            save_mobile_bridge_config,
+            get_mobile_bridge_status,
+            create_mobile_pairing_session,
+            get_pending_mobile_pairing,
+            resolve_mobile_pairing,
+            list_paired_mobile_devices,
+            update_mobile_device_permissions,
+            revoke_mobile_device,
             get_agent_binary_paths,
             check_latest_release,
             get_ota_state,

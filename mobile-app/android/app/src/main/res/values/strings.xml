@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">CloudLab</string>
+    <string name="title_activity_main">CloudLab</string>
+    <string name="package_name">dev.cloudlab.companion</string>
+    <string name="custom_url_scheme">dev.cloudlab.companion</string>
+</resources>

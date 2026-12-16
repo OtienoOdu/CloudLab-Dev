@@ -1,6 +1,15 @@
 # Dependencies & Build Outputs
 node_modules/
 dist/
+mobile-dist/
+mobile-app/node_modules/
+mobile-app/android/.gradle/
+mobile-app/android/build/
+mobile-app/android/app/build/
+mobile-app/android/local.properties
+mobile-app/ios/App/Pods/
+relay/node_modules/
+relay/.wrangler/
 src-tauri/target/
 src-tauri/gen/
 
@@ -41,3 +50,5 @@ public-release-repo/
 SHA256SUMS.txt
 *.exe
 *.msi
+*.apk
+*.aab

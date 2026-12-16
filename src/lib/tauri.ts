@@ -38,10 +38,15 @@ import type {
   LessonValidationResult,
   ManualDnsGuide,
   MetricsSample,
+  MobileBridgeConfig,
+  MobileBridgeStatus,
+  MobilePairingApprovalPrompt,
+  MobilePairingSessionInfo,
   NginxConfigRequest,
   NginxValidationResult,
   OsImageDefinition,
   OtaUpdateState,
+  PairedMobileDevice,
   PortForward,
   PreflightDiagnostics,
   ProjectDeploymentRecord,
@@ -698,6 +703,46 @@ export const api = {
     assertDesktop(() => invoke<void>("delete_external_tunnel", { tunnelId })),
   getExternalTunnelLogs: (tunnelId: string) =>
     assertDesktop(() => invoke<string>("get_external_tunnel_logs", { tunnelId })),
+
+  // v1.4 Mobile Companion Bridge
+  getMobileBridgeConfig: () =>
+    assertDesktop(() => invoke<MobileBridgeConfig>("get_mobile_bridge_config")),
+  saveMobileBridgeConfig: (config: MobileBridgeConfig) =>
+    assertDesktop(() => invoke<MobileBridgeStatus>("save_mobile_bridge_config", { config })),
+  getMobileBridgeStatus: () =>
+    assertDesktop(() => invoke<MobileBridgeStatus>("get_mobile_bridge_status")),
+  createMobilePairingSession: (scope: string, allowSsh: boolean, allowDestructive: boolean) =>
+    assertDesktop(() =>
+      invoke<MobilePairingSessionInfo>("create_mobile_pairing_session", {
+        scope,
+        allowSsh,
+        allowDestructive,
+      })
+    ),
+  getPendingMobilePairing: () =>
+    assertDesktop(() => invoke<MobilePairingApprovalPrompt | null>("get_pending_mobile_pairing")),
+  resolveMobilePairing: (sessionId: string, approved: boolean) =>
+    assertDesktop(() =>
+      invoke<PairedMobileDevice | null>("resolve_mobile_pairing", { sessionId, approved })
+    ),
+  listPairedMobileDevices: () =>
+    assertDesktop(() => invoke<PairedMobileDevice[]>("list_paired_mobile_devices")),
+  updateMobileDevicePermissions: (
+    deviceId: string,
+    scope: string,
+    allowSsh: boolean,
+    allowDestructive: boolean
+  ) =>
+    assertDesktop(() =>
+      invoke<PairedMobileDevice>("update_mobile_device_permissions", {
+        deviceId,
+        scope,
+        allowSsh,
+        allowDestructive,
+      })
+    ),
+  revokeMobileDevice: (deviceId: string) =>
+    assertDesktop(() => invoke<void>("revoke_mobile_device", { deviceId })),
 };
 
 export const events = {
@@ -744,5 +789,11 @@ export const events = {
   onAiStreamEvent: (cb: (e: AiStreamEvent) => void): Promise<UnlistenFn> =>
     isTauriRuntime()
       ? listen<AiStreamEvent>("ai-stream-event", (ev) => cb(ev.payload))
+      : Promise.resolve(() => {}),
+  onMobilePairingRequest: (
+    cb: (e: MobilePairingApprovalPrompt) => void
+  ): Promise<UnlistenFn> =>
+    isTauriRuntime()
+      ? listen<MobilePairingApprovalPrompt>("mobile-pairing-request", (ev) => cb(ev.payload))
       : Promise.resolve(() => {}),
 };
