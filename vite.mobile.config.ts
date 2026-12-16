@@ -39,6 +39,7 @@ export default defineConfig({
     outDir: "mobile-dist",
     emptyOutDir: true,
     cssCodeSplit: false,
+    assetsInlineLimit: 524288,
     rollupOptions: {
       input: path.resolve(__dirname, "mobile.html"),
       output: {

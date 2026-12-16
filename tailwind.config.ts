@@ -7,7 +7,7 @@ export default {
     extend: {
       fontFamily: {
         sans: [
-          "Inter",
+          "Poppins",
           "-apple-system",
           "BlinkMacSystemFont",
           "Segoe UI",
@@ -15,11 +15,12 @@ export default {
           "sans-serif",
         ],
         mono: [
-          "JetBrains Mono",
-          "Cascadia Code",
-          "Fira Code",
-          "Consolas",
-          "monospace",
+          "Poppins",
+          "-apple-system",
+          "BlinkMacSystemFont",
+          "Segoe UI",
+          "Roboto",
+          "sans-serif",
         ],
       },
       colors: {

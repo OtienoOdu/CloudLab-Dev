@@ -6,6 +6,7 @@ import {
   Camera,
   CheckCircle2,
   Cpu,
+  Download,
   ExternalLink,
   Globe,
   HardDrive,
@@ -31,6 +32,17 @@ import {
 } from "lucide-react";
 import { AiMarkdown } from "@/components/ai/AiMarkdown";
 import { QrScannerModal } from "@/mobile/QrScannerModal";
+import {
+  checkAndroidOtaUpdate,
+  downloadAndInstallAndroidUpdate,
+  getAndroidAppInfo,
+  installDownloadedAndroidUpdate,
+  isAndroidNativeUpdaterAvailable,
+  listenAndroidUpdateProgress,
+  type AndroidAppInfo,
+  type AndroidUpdateCheckResult,
+  type AndroidUpdateProgress,
+} from "@/mobile/androidUpdater";
 import {
   buildSignedWsUrl,
   clearStoredPairing,
@@ -480,6 +492,77 @@ export function MobileApp() {
   const [aiSending, setAiSending] = React.useState(false);
   const aiEndRef = React.useRef<HTMLDivElement | null>(null);
 
+  // Native Android OTA Updater State
+  const androidOtaSupported = React.useMemo(() => isAndroidNativeUpdaterAvailable(), []);
+  const [androidInfo, setAndroidInfo] = React.useState<AndroidAppInfo | null>(null);
+  const [otaResult, setOtaResult] = React.useState<AndroidUpdateCheckResult | null>(null);
+  const [otaChecking, setOtaChecking] = React.useState(false);
+  const [otaDownloading, setOtaDownloading] = React.useState(false);
+  const [otaProgress, setOtaProgress] = React.useState<AndroidUpdateProgress | null>(null);
+  const [otaShowChangelog, setOtaShowChangelog] = React.useState(false);
+  const [otaMessage, setOtaMessage] = React.useState<string | null>(null);
+
+  const runAndroidOtaCheck = React.useCallback(async (silent = false) => {
+    if (!androidOtaSupported) return;
+    setOtaChecking(true);
+    if (!silent) setOtaMessage(null);
+    try {
+      const res = await checkAndroidOtaUpdate();
+      setOtaResult(res);
+      if (!silent && !res.updateAvailable) {
+        setOtaMessage(`CloudLab v${res.currentVersion} is up to date.`);
+      }
+    } catch (e) {
+      if (!silent) {
+        setOtaMessage(e instanceof Error ? e.message : "Could not check for updates.");
+      }
+    } finally {
+      setOtaChecking(false);
+    }
+  }, [androidOtaSupported]);
+
+  React.useEffect(() => {
+    if (!androidOtaSupported) return;
+    void getAndroidAppInfo().then(setAndroidInfo);
+    void runAndroidOtaCheck(true);
+    let unsub: (() => void) | null = null;
+    void listenAndroidUpdateProgress((p) => {
+      setOtaProgress(p);
+      if (p.status === "installing" || p.status === "needs_permission" || p.status === "error") {
+        setOtaDownloading(false);
+      }
+    }).then((fn) => {
+      unsub = fn;
+    });
+    return () => {
+      unsub?.();
+    };
+  }, [androidOtaSupported, runAndroidOtaCheck]);
+
+  const handleAndroidOtaDownload = async () => {
+    if (!otaResult?.downloadUrl || !otaResult.sha256) return;
+    setOtaDownloading(true);
+    setOtaMessage(null);
+    try {
+      const res = await downloadAndInstallAndroidUpdate(otaResult.downloadUrl, otaResult.sha256);
+      setOtaMessage(res.message);
+    } catch (e) {
+      setOtaMessage(e instanceof Error ? e.message : "Update download failed.");
+    } finally {
+      setOtaDownloading(false);
+    }
+  };
+
+  const handleAndroidOtaRetryInstall = async () => {
+    setOtaMessage(null);
+    try {
+      const res = await installDownloadedAndroidUpdate();
+      setOtaMessage(res.message);
+    } catch (e) {
+      setOtaMessage(e instanceof Error ? e.message : "Could not launch Android installer.");
+    }
+  };
+
   const showNotice = React.useCallback((tone: "ok" | "err" | "info", text: string) => {
     setBanner({ tone, text });
     window.setTimeout(() => setBanner((cur) => (cur?.text === text ? null : cur)), 4500);
@@ -904,6 +987,25 @@ export function MobileApp() {
           <RefreshCw className={`h-4 w-4 ${loading || detailLoading ? "animate-spin" : ""}`} />
         </button>
       </header>
+
+      {/* Android OTA Update Available Pill */}
+      {otaResult?.updateAvailable && tab !== "activity" && (
+        <button
+          type="button"
+          onClick={() => {
+            setSelectedDropletId(null);
+            setTab("activity");
+            setOtaShowChangelog(true);
+          }}
+          className="mx-4 mt-3 flex items-center justify-between gap-2 rounded-lg border border-brand/50 bg-brand-subtle px-3 py-2 text-left text-xs text-ink"
+        >
+          <span className="flex items-center gap-2 font-medium">
+            <Download className="h-3.5 w-3.5 text-brand-text shrink-0" />
+            CloudLab Mobile v{otaResult.latestVersion} is available
+          </span>
+          <span className="font-semibold text-brand-text">Update →</span>
+        </button>
+      )}
 
       {/* Inline Toast Banner */}
       {banner && (
@@ -1517,6 +1619,109 @@ export function MobileApp() {
         ) : (
           /* Activity & Device Security Tab */
           <div className="space-y-4">
+            {/* Native Android OTA Updates Card */}
+            {androidOtaSupported && (
+              <div className="rounded-xl border border-border bg-surface p-4 space-y-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2 font-semibold text-ink">
+                      <Download className="h-4 w-4 text-brand-text" />
+                      App Updates (OTA)
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-ink-muted">
+                      Installed: CloudLab v{androidInfo?.versionName ?? otaResult?.currentVersion ?? "1.5.0"} (SHA-256 verified)
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={otaChecking || otaDownloading}
+                    onClick={() => void runAndroidOtaCheck(false)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-border-strong bg-surface-elevated px-2.5 py-1.5 text-[11px] font-medium text-ink disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${otaChecking ? "animate-spin" : ""}`} />
+                    {otaChecking ? "Checking..." : "Check"}
+                  </button>
+                </div>
+
+                {otaResult?.updateAvailable && (
+                  <div className="rounded-lg border border-brand/40 bg-canvas p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-ink">
+                        v{otaResult.latestVersion} Ready
+                      </span>
+                      {otaResult.changelog && (
+                        <button
+                          type="button"
+                          onClick={() => setOtaShowChangelog((v) => !v)}
+                          className="text-[11px] font-medium text-brand-text"
+                        >
+                          {otaShowChangelog ? "Hide Changelog" : "View Changelog"}
+                        </button>
+                      )}
+                    </div>
+
+                    {otaDownloading && otaProgress && (
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[10.5px] text-ink-muted">
+                          <span>
+                            {otaProgress.status === "verifying"
+                              ? "Verifying SHA-256..."
+                              : "Downloading APK..."}
+                          </span>
+                          <span>{otaProgress.percent}%</span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-elevated">
+                          <div
+                            className="h-full rounded-full bg-brand transition-all"
+                            style={{ width: `${Math.max(4, otaProgress.percent)}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {otaShowChangelog && otaResult.changelog && (
+                      <div className="max-h-48 overflow-y-auto rounded-lg border border-border bg-surface p-2.5 text-[11.5px]">
+                        <AiMarkdown content={otaResult.changelog} />
+                      </div>
+                    )}
+
+                    <div className="flex gap-2">
+                      {otaProgress?.status === "needs_permission" ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleAndroidOtaRetryInstall()}
+                          className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-brand py-2 text-xs font-semibold text-white"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          Install Downloaded Update
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={otaDownloading}
+                          onClick={() => void handleAndroidOtaDownload()}
+                          className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-brand py-2 text-xs font-semibold text-white disabled:opacity-50"
+                        >
+                          {otaDownloading ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Download className="h-3.5 w-3.5" />
+                          )}
+                          {otaDownloading ? "Downloading..." : `Download & Install v${otaResult.latestVersion}`}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {otaMessage && (
+                  <div className="rounded-lg border border-border bg-canvas px-3 py-2 text-[11px] text-ink-secondary">
+                    {otaMessage}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="rounded-xl border border-border bg-surface p-4 space-y-2.5 text-xs">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 font-semibold text-ink">
@@ -1544,6 +1749,7 @@ export function MobileApp() {
               <button
                 type="button"
                 onClick={() => {
+                  localStorage.removeItem("cloudlab_mobile_overview_cache_v1");
                   void clearStoredPairing().then(() => setPairing(null));
                 }}
                 className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-danger/40 bg-danger/10 py-2 text-xs font-semibold text-danger"
