@@ -3,6 +3,7 @@ use cloudlab_lib::ai::AiCoordinator;
 use cloudlab_lib::ai_tools::ToolContext;
 use cloudlab_lib::db::Database;
 use cloudlab_lib::fullstack_deploy::DeploymentCoordinator;
+use cloudlab_lib::keys;
 use cloudlab_lib::mobile_bridge::{
     canonical_signing_payload, compute_sas_code, ensure_desktop_identity_key, get_mobile_config,
     save_mobile_config, sign_p256_message, verify_p256_signature, MobileBridgeManager,
@@ -554,6 +555,40 @@ fn provision_coordinator_tracks_active_and_transient_states() {
     assert!(!provisioner::is_transient_status(&DropletStatus::Error));
 }
 
+fn ssh_key_auto_dedup_and_log_activity_non_deadlock() {
+    let (db, dir) = temp_db();
+
+    // 1. Auto-deduplicating SSH key names prevents UNIQUE constraint failed: ssh_keys.name
+    let name1 = keys::ensure_unique_ssh_key_name(&db, "ubuntu-web-01-key");
+    assert_eq!(name1, "ubuntu-web-01-key");
+    let k1 = keys::generate_managed_ssh_key(&db, &name1).expect("first key");
+    assert_eq!(k1.name, "ubuntu-web-01-key");
+
+    let name2 = keys::ensure_unique_ssh_key_name(&db, "ubuntu-web-01-key");
+    assert_eq!(name2, "ubuntu-web-01-key-2");
+    let k2 = keys::generate_managed_ssh_key(&db, &name2).expect("second deduplicated key");
+    assert_eq!(k2.name, "ubuntu-web-01-key-2");
+
+    // 2. Explicit duplicate key name returns friendly Validation error (not raw SQLite UNIQUE panic)
+    assert!(keys::generate_managed_ssh_key(&db, "ubuntu-web-01-key").is_err());
+
+    // 3. Logging activity and immediately querying settings must NEVER deadlock the SQLite Mutex
+    for i in 0..5 {
+        db.log_activity(
+            None,
+            Some("test-vm"),
+            "vm_started",
+            "info",
+            &format!("Started test-vm #{}", i),
+            None,
+        )
+        .expect("log_activity should never deadlock");
+        let _ = db.get_settings().expect("get_settings right after log_activity");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn main() {
     desktop_identity_key_dpapi_persistence_roundtrip();
     println!("PASS: desktop_identity_key_dpapi_persistence_roundtrip");
@@ -569,5 +604,7 @@ fn main() {
     println!("PASS: live_bridge_pairing_p256_auth_and_anti_replay_e2e");
     provision_coordinator_tracks_active_and_transient_states();
     println!("PASS: provision_coordinator_tracks_active_and_transient_states");
-    println!("All 7 mobile_bridge_tests passed!");
+    ssh_key_auto_dedup_and_log_activity_non_deadlock();
+    println!("PASS: ssh_key_auto_dedup_and_log_activity_non_deadlock");
+    println!("All 8 mobile_bridge_tests passed!");
 }

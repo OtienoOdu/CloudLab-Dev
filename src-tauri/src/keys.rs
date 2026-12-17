@@ -11,11 +11,46 @@ use std::io::Write;
 use std::path::PathBuf;
 use uuid::Uuid;
 
+/// Resolve a collision-free SSH key label against existing `ssh_keys.name` rows.
+/// If `base_name` is already taken (e.g., from a previously deleted or failed Droplet),
+/// appends a clean numeric suffix (`-2`, `-3`, ...) or short random hex tag.
+pub fn ensure_unique_ssh_key_name(db: &Database, base_name: &str) -> String {
+    let trimmed = base_name.trim();
+    let existing: std::collections::HashSet<String> = db
+        .list_ssh_keys()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|k| k.name.to_ascii_lowercase())
+        .collect();
+
+    if !existing.contains(&trimmed.to_ascii_lowercase()) {
+        return trimmed.to_string();
+    }
+    for n in 2..=99 {
+        let candidate = format!("{}-{}", trimmed, n);
+        if !existing.contains(&candidate.to_ascii_lowercase()) {
+            return candidate;
+        }
+    }
+    format!("{}-{}", trimmed, &Uuid::new_v4().to_string()[..6])
+}
+
 /// Generate an Ed25519 SSH keypair purely in Rust.
 /// Stores the private key securely on disk with restricted host permissions.
 /// Never logs or returns the private key to the frontend.
 pub fn generate_managed_ssh_key(db: &Database, name: &str) -> AppResult<SshKeyRecord> {
     let clean_name = validate_safe_label(name, "SSH key name")?;
+    if db
+        .list_ssh_keys()
+        .unwrap_or_default()
+        .iter()
+        .any(|k| k.name.eq_ignore_ascii_case(&clean_name))
+    {
+        return Err(CloudLabError::Validation(format!(
+            "An SSH key named '{}' already exists. Choose a different key name.",
+            clean_name
+        )));
+    }
     let keypair = KeyPair::generate_ed25519()
         .ok_or_else(|| CloudLabError::Io("Failed to generate Ed25519 keypair".into()))?;
 
@@ -41,13 +76,20 @@ pub fn generate_managed_ssh_key(db: &Database, name: &str) -> AppResult<SshKeyRe
     }
     let _ = platform::restrict_private_key_permissions(&priv_path);
 
-    let record = db.insert_ssh_key(
+    let record = match db.insert_ssh_key(
         &key_id,
         &clean_name,
         &fingerprint,
         &public_key_line,
         Some(&priv_path.to_string_lossy()),
-    )?;
+    ) {
+        Ok(rec) => rec,
+        Err(e) => {
+            // Never leave orphaned private key files on disk if DB insert fails
+            let _ = std::fs::remove_file(&priv_path);
+            return Err(e);
+        }
+    };
 
     db.log_activity(
         None,
@@ -63,6 +105,17 @@ pub fn generate_managed_ssh_key(db: &Database, name: &str) -> AppResult<SshKeyRe
 
 pub fn import_public_ssh_key(db: &Database, name: &str, public_key: &str) -> AppResult<SshKeyRecord> {
     let clean_name = validate_safe_label(name, "SSH key name")?;
+    if db
+        .list_ssh_keys()
+        .unwrap_or_default()
+        .iter()
+        .any(|k| k.name.eq_ignore_ascii_case(&clean_name))
+    {
+        return Err(CloudLabError::Validation(format!(
+            "An SSH key named '{}' already exists. Choose a different key name.",
+            clean_name
+        )));
+    }
     let valid_pub = validate_ssh_public_key(public_key)?;
     let key_id = Uuid::new_v4().to_string();
     let b64_part = valid_pub.split_whitespace().nth(1).unwrap_or("");

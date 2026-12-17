@@ -247,17 +247,24 @@ async fn sync_droplets_state(
     let settings = state.db.get_settings()?;
     let droplets = state.db.list_droplets()?;
     if let Ok(vbox) = VBoxEngine::resolve(&settings.vbox_manage_path) {
-        for d in &droplets {
-            let _ = provisioner::reconcile_droplet_status(
-                Some(&app),
-                &state.db,
-                &state.provisioner,
-                &vbox,
-                d,
-                false,
-            )
-            .await;
-        }
+        let futs = droplets.iter().map(|d| {
+            let app_ref = &app;
+            let db_ref = &state.db;
+            let prov_ref = &state.provisioner;
+            let vbox_ref = &vbox;
+            async move {
+                let _ = provisioner::reconcile_droplet_status(
+                    Some(app_ref),
+                    db_ref,
+                    prov_ref,
+                    vbox_ref,
+                    d,
+                    false,
+                )
+                .await;
+            }
+        });
+        futures_util::future::join_all(futs).await;
     }
     state.db.list_droplets()
 }

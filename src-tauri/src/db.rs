@@ -609,28 +609,30 @@ impl Database {
             details: safe_details,
             created_at: Utc::now().to_rfc3339(),
         };
-        let conn = self.conn()?;
-        conn.execute(
-            "INSERT INTO activity_events (id, droplet_id, droplet_name, event_type, severity, title, details, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![
-                event.id,
-                event.droplet_id,
-                event.droplet_name,
-                event.event_type,
-                event.severity,
-                event.title,
-                event.details,
-                event.created_at
-            ],
-        )?;
-        // Cap activity history to latest 2,000 rows to bound SQLite disk footprint
-        let _ = conn.execute(
-            "DELETE FROM activity_events WHERE rowid NOT IN (
-                SELECT rowid FROM activity_events ORDER BY created_at DESC LIMIT 2000
-             )",
-            [],
-        );
+        {
+            let conn = self.conn()?;
+            conn.execute(
+                "INSERT INTO activity_events (id, droplet_id, droplet_name, event_type, severity, title, details, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    event.id,
+                    event.droplet_id,
+                    event.droplet_name,
+                    event.event_type,
+                    event.severity,
+                    event.title,
+                    event.details,
+                    event.created_at
+                ],
+            )?;
+            // Cap activity history to latest 2,000 rows to bound SQLite disk footprint
+            let _ = conn.execute(
+                "DELETE FROM activity_events WHERE rowid NOT IN (
+                    SELECT rowid FROM activity_events ORDER BY created_at DESC LIMIT 2000
+                 )",
+                [],
+            );
+        } // <-- Release Mutex<Connection> BEFORE dispatching notifications (prevents re-entrant deadlock!)
         crate::notifier::dispatch_activity_event(&event);
         Ok(event)
     }

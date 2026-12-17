@@ -183,9 +183,16 @@ export function AppShell() {
   }, []);
 
   const handleSync = async () => {
+    if (syncing) return;
     setSyncing(true);
-    await Promise.all([refreshDroplets(true), refreshDiagnostics()]);
-    setSyncing(false);
+    try {
+      await Promise.race([
+        Promise.allSettled([refreshDroplets(true), refreshDiagnostics()]),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 15000)),
+      ]);
+    } finally {
+      setSyncing(false);
+    }
   };
 
   const handleManualOtaCheck = () => {

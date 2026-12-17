@@ -191,99 +191,114 @@ fn dispatch_payload(
     created_at: String,
     force_desktop_toast: bool,
 ) {
-    let Some(hub) = GLOBAL_HUB.get() else {
-        return;
-    };
-
-    // 3-second anti-spam deduplication (skipped for explicit test notifications)
-    if !force_desktop_toast {
-        let dedup_key = format!("{}:{}:{}", event_type, droplet_name.as_deref().unwrap_or(""), title);
-        if let Ok(mut map) = hub.dedup.lock() {
-            let now = Instant::now();
-            map.retain(|_, ts| now.duration_since(*ts) < Duration::from_secs(30));
-            if let Some(prev) = map.get(&dedup_key) {
-                if now.duration_since(*prev) < Duration::from_secs(3) {
-                    return;
-                }
-            }
-            map.insert(dedup_key, now);
-        }
-    }
-
-    let settings = hub.db.get_settings().ok();
-    let notifications_enabled = settings.as_ref().map(|s| s.notifications_enabled).unwrap_or(true);
-    let sound_enabled = settings
-        .as_ref()
-        .map(|s| s.notification_sound_enabled)
-        .unwrap_or(true);
-    let only_unfocused = settings
-        .as_ref()
-        .map(|s| s.notify_only_when_unfocused)
-        .unwrap_or(false);
-
-    let payload = CloudLabNotificationPayload {
-        id: id.clone(),
-        event_type: event_type.to_string(),
-        category: category.to_string(),
-        severity: severity.to_string(),
-        title: title.to_string(),
-        body: body.to_string(),
-        droplet_name: droplet_name.clone(),
-        created_at: created_at.clone(),
-        play_sound: sound_enabled,
-    };
-
-    // 1. Broadcast to all connected Mobile Companion clients (Android / iOS / PWA)
-    hub.mobile.broadcast_event(json!({
-        "type": "notification",
-        "id": payload.id,
-        "eventType": payload.event_type,
-        "category": payload.category,
-        "severity": payload.severity,
-        "title": payload.title,
-        "body": payload.body,
-        "dropletName": payload.droplet_name,
-        "createdAt": payload.created_at,
-        "playSound": payload.play_sound
-    }));
-    // Also trigger lightweight fleet refresh on mobile
-    if event_type != "test_notification" {
-        hub.mobile.broadcast_event(json!({ "type": "refresh" }));
-    }
-
-    // 2. Emit to Desktop frontend
-    let _ = hub.app.emit("cloudlab-notification", &payload);
-
-    // 3. Fire native OS Toast Notification with sound on Windows 10/11
-    if !notifications_enabled && !force_desktop_toast {
+    if GLOBAL_HUB.get().is_none() {
         return;
     }
 
-    if only_unfocused && !force_desktop_toast {
-        let is_focused = hub
-            .app
-            .get_webview_window("main")
-            .and_then(|w| w.is_focused().ok())
-            .unwrap_or(false);
-        if is_focused {
-            return;
-        }
-    }
-
-    let heading = category_heading(category, severity).to_string();
-    let title_str = title.to_string();
-    let body_str = body.to_string();
-    let severity_str = severity.to_string();
-    let category_str = category.to_string();
-    let logo_path = resolve_cloudlab_logo_path(&hub.app);
+    // Dispatch asynchronously on a detached worker thread so callers (including DB writes)
+    // return immediately in <1ms and can never deadlock or block UI commands.
+    let event_type = event_type.to_string();
+    let category = category.to_string();
+    let severity = severity.to_string();
+    let title = title.to_string();
+    let body = body.to_string();
 
     std::thread::spawn(move || {
+        let Some(hub) = GLOBAL_HUB.get() else {
+            return;
+        };
+
+        // 3-second anti-spam deduplication (skipped for explicit test notifications)
+        if !force_desktop_toast {
+            let dedup_key = format!(
+                "{}:{}:{}",
+                event_type,
+                droplet_name.as_deref().unwrap_or(""),
+                title
+            );
+            if let Ok(mut map) = hub.dedup.lock() {
+                let now = Instant::now();
+                map.retain(|_, ts| now.duration_since(*ts) < Duration::from_secs(30));
+                if let Some(prev) = map.get(&dedup_key) {
+                    if now.duration_since(*prev) < Duration::from_secs(3) {
+                        return;
+                    }
+                }
+                map.insert(dedup_key, now);
+            }
+        }
+
+        let settings = hub.db.get_settings().ok();
+        let notifications_enabled = settings
+            .as_ref()
+            .map(|s| s.notifications_enabled)
+            .unwrap_or(true);
+        let sound_enabled = settings
+            .as_ref()
+            .map(|s| s.notification_sound_enabled)
+            .unwrap_or(true);
+        let only_unfocused = settings
+            .as_ref()
+            .map(|s| s.notify_only_when_unfocused)
+            .unwrap_or(false);
+
+        let payload = CloudLabNotificationPayload {
+            id: id.clone(),
+            event_type: event_type.clone(),
+            category: category.clone(),
+            severity: severity.clone(),
+            title: title.clone(),
+            body: body.clone(),
+            droplet_name: droplet_name.clone(),
+            created_at: created_at.clone(),
+            play_sound: sound_enabled,
+        };
+
+        // 1. Broadcast to all connected Mobile Companion clients (Android / iOS / PWA)
+        hub.mobile.broadcast_event(json!({
+            "type": "notification",
+            "id": payload.id,
+            "eventType": payload.event_type,
+            "category": payload.category,
+            "severity": payload.severity,
+            "title": payload.title,
+            "body": payload.body,
+            "dropletName": payload.droplet_name,
+            "createdAt": payload.created_at,
+            "playSound": payload.play_sound
+        }));
+        if event_type != "test_notification" {
+            hub.mobile.broadcast_event(json!({ "type": "refresh" }));
+        }
+
+        // 2. Emit to Desktop frontend
+        let _ = hub.app.emit("cloudlab-notification", &payload);
+
+        // 3. Fire native OS Toast Notification with sound on Windows 10/11
+        if !notifications_enabled && !force_desktop_toast {
+            return;
+        }
+
+        if only_unfocused && !force_desktop_toast {
+            let is_focused = hub
+                .app
+                .get_webview_window("main")
+                .and_then(|w| w.is_focused().ok())
+                .unwrap_or(false);
+            if is_focused {
+                return;
+            }
+        }
+
+        let heading = category_heading(&category, &severity).to_string();
+        let logo_path = resolve_cloudlab_logo_path(&hub.app);
+
         show_os_notification(
             &heading,
-            &title_str,
-            &body_str,
-            &severity_str,
-            &category_str,
+            &title,
+            &body,
+            &severity,
+            &category,
             sound_enabled,
             logo_path.as_deref(),
         );

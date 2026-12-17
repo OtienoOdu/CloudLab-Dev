@@ -2,7 +2,10 @@ use crate::cloud_init::{create_nocloud_seed_iso, CloudInitConfig};
 use crate::db::Database;
 use crate::error::{AppResult, CloudLabError};
 use crate::images::{ensure_cached_base_vdi, find_image_def};
-use crate::keys::{generate_managed_ssh_key, import_public_ssh_key, load_private_key_for_droplet};
+use crate::keys::{
+    ensure_unique_ssh_key_name, generate_managed_ssh_key, import_public_ssh_key,
+    load_private_key_for_droplet,
+};
 use crate::models::{
     CreateDropletRequest, Droplet, DropletStatus, DropletStatusEvent, PortForward,
     ProvisionLogEvent,
@@ -269,19 +272,21 @@ pub async fn start_create_droplet(
         return Err(CloudLabError::ResourceLimit(res_check.errors.join(" ")));
     }
 
-    // Resolve or create SSH keypair
+    // Resolve or create SSH keypair (auto-deduplicating key names if an older key with `<hostname>-key` exists)
     let ssh_key_id = if let Some(ref existing_id) = req.ssh_key_id {
         let _ = db.get_ssh_key_secrets(existing_id)?;
         existing_id.clone()
     } else if let Some(ref pub_key) = req.imported_public_key {
-        let key_name = req
+        let base_key_name = req
             .imported_key_name
             .clone()
+            .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| format!("{}-imported", hostname));
+        let key_name = ensure_unique_ssh_key_name(&db, &base_key_name);
         let rec = import_public_ssh_key(&db, &key_name, pub_key)?;
         rec.id
     } else {
-        let key_name = format!("{}-key", hostname);
+        let key_name = ensure_unique_ssh_key_name(&db, &format!("{}-key", hostname));
         let rec = generate_managed_ssh_key(&db, &key_name)?;
         rec.id
     };

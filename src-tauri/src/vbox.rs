@@ -104,15 +104,18 @@ impl VBoxEngine {
             }
         };
 
-        let version = engine
-            .run(&["--version"], 10)
-            .await
-            .ok()
-            .map(|s| s.trim().to_string());
+        let (ver_res, host_res, props_res, ifs_res) = tokio::join!(
+            engine.run(&["--version"], 8),
+            engine.run(&["list", "hostinfo"], 8),
+            engine.run(&["list", "systemproperties"], 8),
+            engine.run(&["list", "hostonlyifs"], 8),
+        );
+
+        let version = ver_res.ok().map(|s| s.trim().to_string());
 
         let mut hw_virt = None;
         let mut nested_paging = None;
-        if let Ok(hostinfo) = engine.run(&["list", "hostinfo"], 15).await {
+        if let Ok(hostinfo) = host_res {
             for line in hostinfo.lines() {
                 if let Some(val) = line.strip_prefix("Processor supports HW virtualization:") {
                     hw_virt = Some(val.trim().eq_ignore_ascii_case("yes"));
@@ -123,7 +126,7 @@ impl VBoxEngine {
         }
 
         let mut default_folder = None;
-        if let Ok(props) = engine.run(&["list", "systemproperties"], 15).await {
+        if let Ok(props) = props_res {
             for line in props.lines() {
                 if let Some(val) = line.strip_prefix("Default machine folder:") {
                     default_folder = Some(val.trim().to_string());
@@ -132,7 +135,7 @@ impl VBoxEngine {
         }
 
         let mut host_only_adapters = Vec::new();
-        if let Ok(ifs) = engine.run(&["list", "hostonlyifs"], 15).await {
+        if let Ok(ifs) = ifs_res {
             for line in ifs.lines() {
                 if let Some(val) = line.strip_prefix("Name:") {
                     host_only_adapters.push(val.trim().to_string());
@@ -494,7 +497,7 @@ impl VBoxEngine {
     pub async fn get_vm_runtime_state(&self, vbox_name: &str) -> AppResult<String> {
         validate_vbox_identifier(vbox_name)?;
         let out = self
-            .run(&["showvminfo", vbox_name, "--machinereadable"], 15)
+            .run(&["showvminfo", vbox_name, "--machinereadable"], 8)
             .await?;
         for line in out.lines() {
             if let Some(val) = line.strip_prefix("VMState=") {

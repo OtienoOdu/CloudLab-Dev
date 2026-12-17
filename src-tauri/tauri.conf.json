@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "CloudLab",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "identifier": "dev.cloudlab.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -32,7 +32,10 @@
     "homepage": "https://github.com/OtienoOdu/CloudLab",
     "copyright": "Copyright (c) 2026 CloudLab Contributors",
     "shortDescription": "Local Ubuntu Server Droplet Lab & Full-Stack Deployment Platform",
-    "targets": ["nsis", "msi"],
+    "targets": [
+      "nsis",
+      "msi"
+    ],
     "icon": [
       "icons/128x128@2x.png",
       "icons/128x128.png",

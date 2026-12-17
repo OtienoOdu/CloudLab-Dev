@@ -1,6 +1,6 @@
 [package]
 name = "cloudlab"
-version = "1.6.1"
+version = "1.6.2"
 default-run = "cloudlab"
 description = "CloudLab — Native Desktop Cloud Infrastructure Simulator & Local Deployment Platform"
 authors = ["CloudLab Contributors"]
