@@ -50,9 +50,108 @@ impl ProvisionCoordinator {
         false
     }
 
+    pub async fn is_active(&self, droplet_id: &str) -> bool {
+        self.cancellations.lock().await.contains_key(droplet_id)
+    }
+
     pub async fn finish(&self, droplet_id: &str) {
         self.cancellations.lock().await.remove(droplet_id);
     }
+}
+
+pub fn is_transient_status(status: &DropletStatus) -> bool {
+    matches!(
+        status,
+        DropletStatus::Creating
+            | DropletStatus::DownloadingImage
+            | DropletStatus::Provisioning
+            | DropletStatus::Booting
+            | DropletStatus::WaitingForSsh
+            | DropletStatus::InstallingDependencies
+            | DropletStatus::Rebooting
+            | DropletStatus::Destroying
+    )
+}
+
+/// Reconcile a single Droplet's persisted SQLite status against VirtualBox's real runtime state.
+/// Never clobbers Droplets owned by a live in-memory provisioning/boot task, but automatically
+/// recovers orphaned transient states (`booting`, `waiting_for_ssh`, `provisioning`, etc.) left
+/// behind by app crashes, PC restarts, or failed `VBoxManage startvm` calls.
+pub async fn reconcile_droplet_status(
+    app: Option<&AppHandle>,
+    db: &Database,
+    provisioner: &ProvisionCoordinator,
+    vbox: &VBoxEngine,
+    droplet: &Droplet,
+    force_orphan_recovery: bool,
+) -> DropletStatus {
+    if !force_orphan_recovery && provisioner.is_active(&droplet.id).await {
+        return droplet.status.clone();
+    }
+
+    let (new_status, new_msg): (DropletStatus, Option<String>) =
+        match vbox.get_vm_runtime_state(&droplet.vbox_name).await {
+            Ok(vm_state) => match vm_state.as_str() {
+                "running" => (
+                    DropletStatus::Running,
+                    if is_transient_status(&droplet.status) {
+                        Some("Recovered running Ubuntu VM from VirtualBox.".into())
+                    } else {
+                        None
+                    },
+                ),
+                "poweroff" | "aborted" | "saved" | "paused" => (
+                    DropletStatus::Stopped,
+                    if is_transient_status(&droplet.status) {
+                        Some(format!(
+                            "Recovered VM state ({}) after interrupted {}.",
+                            vm_state,
+                            droplet.status.as_str()
+                        ))
+                    } else {
+                        None
+                    },
+                ),
+                _ => {
+                    if is_transient_status(&droplet.status) {
+                        (
+                            DropletStatus::Stopped,
+                            Some("Recovered VM from interrupted operation.".into()),
+                        )
+                    } else {
+                        (droplet.status.clone(), None)
+                    }
+                }
+            },
+            Err(_) => {
+                if is_transient_status(&droplet.status) {
+                    (
+                        DropletStatus::Error,
+                        Some(
+                            "VirtualBox VM was not found; previous provisioning did not complete."
+                                .into(),
+                        ),
+                    )
+                } else {
+                    (droplet.status.clone(), None)
+                }
+            }
+        };
+
+    if new_status != droplet.status {
+        let _ = db.update_droplet_status(&droplet.id, &new_status, new_msg.as_deref());
+        if let Some(a) = app {
+            let _ = a.emit(
+                "droplet-status",
+                DropletStatusEvent {
+                    droplet_id: droplet.id.clone(),
+                    status: new_status.clone(),
+                    message: new_msg.clone(),
+                },
+            );
+        }
+    }
+    new_status
 }
 
 fn emit_status(app: Option<&AppHandle>, db: &Database, droplet_id: &str, status: DropletStatus, msg: Option<&str>) {

@@ -218,7 +218,7 @@ export function DropletDetailPage() {
 
   const logs = provisionLogs[droplet.id] ?? [];
 
-  const handleLifecycle = async (action: "start" | "stop" | "poweroff" | "reboot" | "cancel") => {
+  const handleLifecycle = async (action: "start" | "stop" | "poweroff" | "reboot" | "cancel" | "sync") => {
     setBusyAction(action);
     try {
       if (action === "start") await api.startDroplet(droplet.id);
@@ -229,8 +229,16 @@ export function DropletDetailPage() {
       }
       if (action === "reboot") await api.rebootDroplet(droplet.id);
       if (action === "cancel") await api.cancelDropletProvisioning(droplet.id);
-      await refreshDroplets(false);
-      pushToast({ title: `Action '${action}' dispatched`, tone: "info" });
+      await refreshDroplets(action === "cancel" || action === "sync");
+      pushToast({
+        title:
+          action === "cancel"
+            ? "Cancelled and synced VM state with VirtualBox"
+            : action === "sync"
+            ? "Synced Droplet state with VirtualBox"
+            : `Action '${action}' dispatched`,
+        tone: "info",
+      });
     } catch (err) {
       pushToast({ title: `Failed to ${action}`, description: formatApiError(err), tone: "error" });
     } finally {
@@ -371,17 +379,28 @@ export function DropletDetailPage() {
         {/* VM Actions */}
         <div className="flex flex-wrap items-center gap-2">
           {isProvisioning && (
-            <Button
-              variant="danger"
-              size="sm"
-              loading={busyAction === "cancel"}
-              onClick={() => void handleLifecycle("cancel")}
-            >
-              <XCircle className="h-3.5 w-3.5" />
-              Cancel Provisioning
-            </Button>
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={busyAction === "sync"}
+                onClick={() => void handleLifecycle("sync")}
+              >
+                <RotateCw className="h-3.5 w-3.5" />
+                Sync State
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                loading={busyAction === "cancel"}
+                onClick={() => void handleLifecycle("cancel")}
+              >
+                <XCircle className="h-3.5 w-3.5" />
+                Cancel Provisioning
+              </Button>
+            </>
           )}
-          {droplet.status === "stopped" && (
+          {(droplet.status === "stopped" || droplet.status === "error") && (
             <Button
               variant="primary"
               size="sm"

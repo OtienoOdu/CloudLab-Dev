@@ -1223,7 +1223,18 @@ pub async fn execute_tool(
             match act {
                 "start" => {
                     db.update_droplet_status(&droplet.id, &DropletStatus::Booting, Some("Booting Ubuntu VM..."))?;
-                    vbox.start_vm_headless(&droplet.vbox_name).await?;
+                    if let Err(err) = vbox.start_vm_headless(&droplet.vbox_name).await {
+                        let fallback = match vbox.get_vm_runtime_state(&droplet.vbox_name).await {
+                            Ok(st) if st == "running" => DropletStatus::Running,
+                            _ => DropletStatus::Stopped,
+                        };
+                        let _ = db.update_droplet_status(
+                            &droplet.id,
+                            &fallback,
+                            Some(&format!("Failed to start VM: {}", err)),
+                        );
+                        return Err(err);
+                    }
                     // Quick SSH readiness check (up to 45s)
                     let mut ready = false;
                     for _ in 0..20 {
@@ -1239,8 +1250,24 @@ pub async fn execute_tool(
                             }
                         }
                     }
-                    let final_st = if ready { DropletStatus::Running } else { DropletStatus::WaitingForSsh };
-                    db.update_droplet_status(&droplet.id, &final_st, Some(if ready { "Ubuntu Server is online." } else { "VM booted; waiting for SSH." }))?;
+                    let final_st = if ready {
+                        DropletStatus::Running
+                    } else if matches!(vbox.get_vm_runtime_state(&droplet.vbox_name).await.as_deref(), Ok("running")) {
+                        DropletStatus::Running
+                    } else {
+                        DropletStatus::Stopped
+                    };
+                    db.update_droplet_status(
+                        &droplet.id,
+                        &final_st,
+                        Some(if ready {
+                            "Ubuntu Server is online."
+                        } else if final_st == DropletStatus::Running {
+                            "VM booted (SSH still warming up)."
+                        } else {
+                            "VM did not stay running after boot."
+                        }),
+                    )?;
                     let updated = db.get_droplet(&droplet.id)?;
                     ToolExecutionOutput {
                         summary: format!("Started Droplet '{}' (status: {})", updated.name, updated.status.as_str()),

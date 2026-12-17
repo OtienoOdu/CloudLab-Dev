@@ -7,9 +7,9 @@ use cloudlab_lib::mobile_bridge::{
     canonical_signing_payload, compute_sas_code, ensure_desktop_identity_key, get_mobile_config,
     save_mobile_config, sign_p256_message, verify_p256_signature, MobileBridgeManager,
 };
-use cloudlab_lib::models::{MobileBridgeConfig, PairedMobileDevice};
+use cloudlab_lib::models::{DropletStatus, MobileBridgeConfig, PairedMobileDevice};
 use cloudlab_lib::monitor::MonitorCollector;
-use cloudlab_lib::provisioner::ProvisionCoordinator;
+use cloudlab_lib::provisioner::{self, ProvisionCoordinator};
 use cloudlab_lib::updater::OtaUpdaterManager;
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{DerSignature, SigningKey};
@@ -527,6 +527,33 @@ fn live_bridge_pairing_p256_auth_and_anti_replay_e2e() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn provision_coordinator_tracks_active_and_transient_states() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("build runtime");
+    rt.block_on(async {
+        let coord = ProvisionCoordinator::new();
+        assert!(!coord.is_active("drop-1").await);
+        let rx = coord.register("drop-1").await;
+        assert!(coord.is_active("drop-1").await);
+        assert!(!*rx.borrow());
+        assert!(coord.cancel("drop-1").await);
+        assert!(*rx.borrow());
+        coord.finish("drop-1").await;
+        assert!(!coord.is_active("drop-1").await);
+        assert!(!coord.cancel("drop-1").await);
+    });
+
+    assert!(provisioner::is_transient_status(&DropletStatus::Booting));
+    assert!(provisioner::is_transient_status(&DropletStatus::WaitingForSsh));
+    assert!(provisioner::is_transient_status(&DropletStatus::Provisioning));
+    assert!(provisioner::is_transient_status(&DropletStatus::Rebooting));
+    assert!(!provisioner::is_transient_status(&DropletStatus::Running));
+    assert!(!provisioner::is_transient_status(&DropletStatus::Stopped));
+    assert!(!provisioner::is_transient_status(&DropletStatus::Error));
+}
+
 fn main() {
     desktop_identity_key_dpapi_persistence_roundtrip();
     println!("PASS: desktop_identity_key_dpapi_persistence_roundtrip");
@@ -540,5 +567,7 @@ fn main() {
     println!("PASS: mobile_bridge_config_validation_rules");
     live_bridge_pairing_p256_auth_and_anti_replay_e2e();
     println!("PASS: live_bridge_pairing_p256_auth_and_anti_replay_e2e");
-    println!("All 6 mobile_bridge_tests passed!");
+    provision_coordinator_tracks_active_and_transient_states();
+    println!("PASS: provision_coordinator_tracks_active_and_transient_states");
+    println!("All 7 mobile_bridge_tests passed!");
 }

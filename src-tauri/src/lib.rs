@@ -240,24 +240,23 @@ async fn list_droplets(state: State<'_, AppState>) -> AppResult<Vec<Droplet>> {
 }
 
 #[tauri::command]
-async fn sync_droplets_state(state: State<'_, AppState>) -> AppResult<Vec<Droplet>> {
+async fn sync_droplets_state(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<Vec<Droplet>> {
     let settings = state.db.get_settings()?;
     let droplets = state.db.list_droplets()?;
     if let Ok(vbox) = VBoxEngine::resolve(&settings.vbox_manage_path) {
         for d in &droplets {
-            // Only sync settled states; do not clobber active provisioning stages
-            if matches!(d.status, DropletStatus::Running | DropletStatus::Stopped | DropletStatus::Rebooting) {
-                if let Ok(vm_state) = vbox.get_vm_runtime_state(&d.vbox_name).await {
-                    let mapped = match vm_state.as_str() {
-                        "running" => DropletStatus::Running,
-                        "poweroff" | "aborted" | "saved" => DropletStatus::Stopped,
-                        _ => d.status.clone(),
-                    };
-                    if mapped != d.status {
-                        let _ = state.db.update_droplet_status(&d.id, &mapped, None);
-                    }
-                }
-            }
+            let _ = provisioner::reconcile_droplet_status(
+                Some(&app),
+                &state.db,
+                &state.provisioner,
+                &vbox,
+                d,
+                false,
+            )
+            .await;
         }
     }
     state.db.list_droplets()
@@ -280,10 +279,75 @@ async fn create_droplet(
 
 #[tauri::command]
 async fn cancel_droplet_provisioning(
+    app: AppHandle,
     state: State<'_, AppState>,
     droplet_id: String,
 ) -> AppResult<bool> {
-    Ok(state.provisioner.cancel(&droplet_id).await)
+    // 1. Signal any active in-memory provisioning or boot task first
+    if state.provisioner.cancel(&droplet_id).await {
+        return Ok(true);
+    }
+
+    // 2. Orphaned transient state recovery (e.g., after app close, PC reboot, or failed VM start):
+    //    Reconcile immediately against VirtualBox so the Droplet can never remain wedged.
+    let droplet = state.db.get_droplet(&droplet_id)?;
+    if !provisioner::is_transient_status(&droplet.status) {
+        return Ok(false);
+    }
+
+    let settings = state.db.get_settings()?;
+    let resolved_status = if let Ok(vbox) = VBoxEngine::resolve(&settings.vbox_manage_path) {
+        // If a cancelled VM was stuck mid-boot in VirtualBox without SSH, power it off cleanly
+        if matches!(
+            droplet.status,
+            DropletStatus::Booting | DropletStatus::WaitingForSsh
+        ) {
+            if let Ok(st) = vbox.get_vm_runtime_state(&droplet.vbox_name).await {
+                if st == "running" {
+                    let _ = vbox.poweroff_vm(&droplet.vbox_name).await;
+                }
+            }
+        }
+        provisioner::reconcile_droplet_status(
+            Some(&app),
+            &state.db,
+            &state.provisioner,
+            &vbox,
+            &droplet,
+            true,
+        )
+        .await
+    } else {
+        let _ = state.db.update_droplet_status(
+            &droplet.id,
+            &DropletStatus::Stopped,
+            Some("Cancelled stale provisioning state."),
+        );
+        let _ = app.emit(
+            "droplet-status",
+            DropletStatusEvent {
+                droplet_id: droplet.id.clone(),
+                status: DropletStatus::Stopped,
+                message: Some("Cancelled stale provisioning state.".into()),
+            },
+        );
+        DropletStatus::Stopped
+    };
+
+    let _ = state.db.log_activity(
+        Some(&droplet.id),
+        Some(&droplet.name),
+        "droplet_cancelled",
+        "info",
+        &format!(
+            "Recovered Droplet '{}' from stuck '{}' state (now {})",
+            droplet.name,
+            droplet.status.as_str(),
+            resolved_status.as_str()
+        ),
+        None,
+    );
+    Ok(true)
 }
 
 #[tauri::command]
@@ -296,44 +360,177 @@ async fn start_droplet(
     let settings = state.db.get_settings()?;
     let vbox = VBoxEngine::resolve(&settings.vbox_manage_path)?;
 
-    state.db.update_droplet_status(&droplet.id, &DropletStatus::Booting, Some("Booting Ubuntu VM..."))?;
-    vbox.start_vm_headless(&droplet.vbox_name).await?;
+    // Register with ProvisionCoordinator so the boot sequence is tracked & cancellable
+    let cancel_rx = state.provisioner.register(&droplet.id).await;
+    state.db.update_droplet_status(
+        &droplet.id,
+        &DropletStatus::Booting,
+        Some("Booting Ubuntu VM..."),
+    )?;
+    let _ = app.emit(
+        "droplet-status",
+        DropletStatusEvent {
+            droplet_id: droplet.id.clone(),
+            status: DropletStatus::Booting,
+            message: Some("Booting Ubuntu VM...".into()),
+        },
+    );
+
+    if let Err(err) = vbox.start_vm_headless(&droplet.vbox_name).await {
+        // Never leave the Droplet wedged in `Booting` if VirtualBox refuses to start!
+        state.provisioner.finish(&droplet.id).await;
+        let fallback = match vbox.get_vm_runtime_state(&droplet.vbox_name).await {
+            Ok(st) if st == "running" => DropletStatus::Running,
+            _ => DropletStatus::Stopped,
+        };
+        let err_msg = format!("Failed to start VirtualBox VM: {}", err);
+        let _ = state
+            .db
+            .update_droplet_status(&droplet.id, &fallback, Some(&err_msg));
+        let _ = app.emit(
+            "droplet-status",
+            DropletStatusEvent {
+                droplet_id: droplet.id.clone(),
+                status: fallback,
+                message: Some(err_msg.clone()),
+            },
+        );
+        let _ = state.db.log_activity(
+            Some(&droplet.id),
+            Some(&droplet.name),
+            "droplet_start_failed",
+            "error",
+            &format!("Failed to start Droplet '{}'", droplet.name),
+            Some(&err_msg),
+        );
+        return Err(err);
+    }
 
     let db = state.db.clone();
+    let prov = state.provisioner.clone();
     let d_clone = droplet.clone();
+    let vbox_clone = vbox.clone();
     tokio::spawn(async move {
-        let _ = db.update_droplet_status(&d_clone.id, &DropletStatus::WaitingForSsh, Some("Waiting for SSH..."));
-        let _ = app.emit("droplet-status", DropletStatusEvent {
-            droplet_id: d_clone.id.clone(),
-            status: DropletStatus::WaitingForSsh,
-            message: Some("Waiting for SSH...".into()),
-        });
+        let _ = db.update_droplet_status(
+            &d_clone.id,
+            &DropletStatus::WaitingForSsh,
+            Some("Waiting for SSH..."),
+        );
+        let _ = app.emit(
+            "droplet-status",
+            DropletStatusEvent {
+                droplet_id: d_clone.id.clone(),
+                status: DropletStatus::WaitingForSsh,
+                message: Some("Waiting for SSH...".into()),
+            },
+        );
 
         let mut ready = false;
-        for _ in 0..45 {
+        let mut cancelled = false;
+        let mut vm_died_reason: Option<String> = None;
+
+        for attempt in 0..45 {
+            if *cancel_rx.borrow() {
+                cancelled = true;
+                break;
+            }
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            if *cancel_rx.borrow() {
+                cancelled = true;
+                break;
+            }
+
+            // Detect early VirtualBox crash / unexpected poweroff so we never hang 90s
+            if attempt > 0 && attempt % 3 == 0 {
+                if let Ok(vm_st) = vbox_clone.get_vm_runtime_state(&d_clone.vbox_name).await {
+                    if matches!(vm_st.as_str(), "poweroff" | "aborted" | "saved") {
+                        vm_died_reason = Some(format!(
+                            "VirtualBox VM stopped unexpectedly during boot (state: {}).",
+                            vm_st
+                        ));
+                        break;
+                    }
+                }
+            }
+
             if let Some(ref kid) = d_clone.ssh_key_id {
                 if let Ok(kp) = keys::load_private_key_for_droplet(&db, kid) {
-                    if let Ok(out) = ssh::exec_remote(&d_clone.ssh_host, d_clone.ssh_port, &d_clone.ssh_user, kp, "true", 6).await {
+                    if let Ok(out) = ssh::exec_remote(
+                        &d_clone.ssh_host,
+                        d_clone.ssh_port,
+                        &d_clone.ssh_user,
+                        kp,
+                        "true",
+                        6,
+                    )
+                    .await
+                    {
                         if out.exit_code == 0 {
                             ready = true;
                             break;
                         }
                     }
                 }
-            } else if tokio::net::TcpStream::connect((d_clone.ssh_host.as_str(), d_clone.ssh_port)).await.is_ok() {
+            } else if tokio::net::TcpStream::connect((d_clone.ssh_host.as_str(), d_clone.ssh_port))
+                .await
+                .is_ok()
+            {
                 ready = true;
                 break;
             }
         }
-        let final_st = if ready { DropletStatus::Running } else { DropletStatus::Error };
-        let msg = if ready { Some("Ubuntu Server is online.".into()) } else { Some("Timed out waiting for SSH after boot.".into()) };
+
+        let (final_st, msg) = if cancelled {
+            let _ = vbox_clone.poweroff_vm(&d_clone.vbox_name).await;
+            (
+                DropletStatus::Stopped,
+                Some("Boot cancelled by user.".into()),
+            )
+        } else if let Some(reason) = vm_died_reason {
+            (DropletStatus::Stopped, Some(reason))
+        } else if ready {
+            (DropletStatus::Running, Some("Ubuntu Server is online.".into()))
+        } else {
+            // Check if VM is actually still running vs stopped
+            let st = match vbox_clone.get_vm_runtime_state(&d_clone.vbox_name).await {
+                Ok(s) if s == "running" => DropletStatus::Error,
+                _ => DropletStatus::Stopped,
+            };
+            (
+                st,
+                Some("Timed out waiting for SSH after boot. Click Start or open VirtualBox console to inspect.".into()),
+            )
+        };
+
         let _ = db.update_droplet_status(&d_clone.id, &final_st, msg.as_deref());
-        let _ = app.emit("droplet-status", DropletStatusEvent {
-            droplet_id: d_clone.id.clone(),
-            status: final_st,
-            message: msg,
-        });
+        let _ = app.emit(
+            "droplet-status",
+            DropletStatusEvent {
+                droplet_id: d_clone.id.clone(),
+                status: final_st.clone(),
+                message: msg.clone(),
+            },
+        );
+        if matches!(final_st, DropletStatus::Running) {
+            let _ = db.log_activity(
+                Some(&d_clone.id),
+                Some(&d_clone.name),
+                "droplet_ready",
+                "success",
+                &format!("Droplet '{}' is online and SSH-ready", d_clone.name),
+                None,
+            );
+        } else if matches!(final_st, DropletStatus::Error) {
+            let _ = db.log_activity(
+                Some(&d_clone.id),
+                Some(&d_clone.name),
+                "droplet_error",
+                "error",
+                &format!("Droplet '{}' timed out waiting for SSH", d_clone.name),
+                msg.as_deref(),
+            );
+        }
+        prov.finish(&d_clone.id).await;
     });
 
     state.db.log_activity(
@@ -2033,6 +2230,28 @@ pub fn run() {
                     st.mobile.clone(),
                 );
             }
+            // Startup VM state reconciliation: automatically recover any Droplets left in
+            // orphaned transient states (`booting`, `provisioning`, `waiting_for_ssh`, etc.)
+            // from an earlier app close, crash, or PC reboot.
+            let reconcile_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let st = reconcile_handle.state::<AppState>();
+                if let (Ok(settings), Ok(droplets)) = (st.db.get_settings(), st.db.list_droplets()) {
+                    if let Ok(vbox) = VBoxEngine::resolve(&settings.vbox_manage_path) {
+                        for d in &droplets {
+                            let _ = provisioner::reconcile_droplet_status(
+                                Some(&reconcile_handle),
+                                &st.db,
+                                &st.provisioner,
+                                &vbox,
+                                d,
+                                false,
+                            )
+                            .await;
+                        }
+                    }
+                }
+            });
             // Auto-start Mobile Companion Bridge ONLY if user previously enabled it
             let mob_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
