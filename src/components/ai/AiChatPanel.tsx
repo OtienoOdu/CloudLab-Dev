@@ -546,6 +546,8 @@ export function AiChatPanel({
   const bottomRef = React.useRef<HTMLDivElement | null>(null);
   const activeRunIdRef = React.useRef<string | null>(null);
   activeRunIdRef.current = activeRunId;
+  const activeThreadIdRef = React.useRef<string | null>(null);
+  activeThreadIdRef.current = activeThreadId;
 
   const loadThreads = React.useCallback(async () => {
     if (!isTauriRuntime()) return;
@@ -568,19 +570,22 @@ export function AiChatPanel({
     }
   }, []);
 
-  // Load config & threads when opened
+  // Load config, threads, and latest messages whenever opened (syncs Mobile AI prompts too!)
   React.useEffect(() => {
     if (!open || !isTauriRuntime()) return;
     void api.getAiConfig().then(setAiConfig).catch(() => {});
     void loadThreads().then((list) => {
-      if (list && list.length > 0 && !activeThreadId) {
+      const currentTid = activeThreadIdRef.current;
+      if (currentTid) {
+        void loadMessages(currentTid);
+      } else if (list && list.length > 0) {
         setActiveThreadId(list[0].id);
         void loadMessages(list[0].id);
       }
     });
-  }, [open, loadThreads, loadMessages, activeThreadId]);
+  }, [open, loadThreads, loadMessages]);
 
-  // Subscribe to live AI SSE & tool trace events
+  // Subscribe to live AI SSE & tool trace events (including runs triggered from Mobile Companion!)
   React.useEffect(() => {
     if (!isTauriRuntime()) return;
     let active = true;
@@ -588,25 +593,43 @@ export function AiChatPanel({
     void events
       .onAiStreamEvent((ev: AiStreamEvent) => {
         if (!active) return;
-        if (activeRunIdRef.current && ev.runId !== activeRunIdRef.current) return;
-        if (ev.kind === "delta" && ev.text) {
-          setStreamingText((prev) => prev + ev.text);
-        } else if (ev.kind === "step_reset") {
-          setStreamingText("");
-        } else if (ev.kind === "tool_start" && ev.toolEvent) {
-          setLiveTraces((prev) => [...prev, ev.toolEvent!]);
-        } else if (ev.kind === "tool_done" && ev.toolEvent) {
-          const doneEv = ev.toolEvent;
-          setLiveTraces((prev) => {
-            const idx = [...prev]
-              .reverse()
-              .findIndex((t) => t.tool === doneEv.tool && t.status === "running");
-            if (idx === -1) return [...prev, doneEv];
-            const realIdx = prev.length - 1 - idx;
-            const copy = [...prev];
-            copy[realIdx] = doneEv;
-            return copy;
-          });
+        const isLocalRun = Boolean(activeRunIdRef.current && ev.runId === activeRunIdRef.current);
+
+        if (isLocalRun) {
+          if (ev.kind === "delta" && ev.text) {
+            setStreamingText((prev) => prev + ev.text);
+          } else if (ev.kind === "step_reset") {
+            setStreamingText("");
+          } else if (ev.kind === "tool_start" && ev.toolEvent) {
+            setLiveTraces((prev) => [...prev, ev.toolEvent!]);
+          } else if (ev.kind === "tool_done" && ev.toolEvent) {
+            const doneEv = ev.toolEvent;
+            setLiveTraces((prev) => {
+              const idx = [...prev]
+                .reverse()
+                .findIndex((t) => t.tool === doneEv.tool && t.status === "running");
+              if (idx === -1) return [...prev, doneEv];
+              const realIdx = prev.length - 1 - idx;
+              const copy = [...prev];
+              copy[realIdx] = doneEv;
+              return copy;
+            });
+            if (ev.refreshTargets?.length) {
+              void notifyAiRefreshTargets(ev.refreshTargets);
+            }
+          }
+          return;
+        }
+
+        // External run (e.g. Mobile Companion): sync threads, active messages, and fleet refresh live!
+        if (ev.kind === "tool_done" && ev.refreshTargets?.length) {
+          void notifyAiRefreshTargets(ev.refreshTargets);
+        } else if (ev.kind === "done") {
+          void loadThreads();
+          if (ev.threadId && (!activeThreadIdRef.current || activeThreadIdRef.current === ev.threadId)) {
+            setActiveThreadId(ev.threadId);
+            void loadMessages(ev.threadId);
+          }
           if (ev.refreshTargets?.length) {
             void notifyAiRefreshTargets(ev.refreshTargets);
           }
@@ -620,7 +643,7 @@ export function AiChatPanel({
       active = false;
       if (unlisten) unlisten();
     };
-  }, [notifyAiRefreshTargets]);
+  }, [notifyAiRefreshTargets, loadThreads, loadMessages]);
 
   React.useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });

@@ -1863,6 +1863,11 @@ async fn api_ai_send(
     match ai::send_message_and_run(&state.ctx, &state.ai, parsed.thread_id, parsed.message, run_id).await {
         Ok(res) => {
             log_mobile_action(&state.ctx, &dev, "Ran Pocket CloudLab AI turn");
+            let mut targets = res.refresh_targets.clone();
+            if !targets.iter().any(|t| t == "ai") {
+                targets.push("ai".into());
+            }
+            state.manager.broadcast_event(json!({ "type": "refresh", "targets": targets }));
             Json(res).into_response()
         }
         Err(e) => app_err_resp(&state.ctx.db, e),
@@ -1929,7 +1934,11 @@ async fn api_ai_resolve(
     {
         Ok(res) => {
             log_mobile_action(&state.ctx, &dev, "Resolved CloudLab AI proposed actions");
-            state.manager.broadcast_event(json!({ "type": "refresh", "targets": res.refresh_targets }));
+            let mut targets = res.refresh_targets.clone();
+            if !targets.iter().any(|t| t == "ai") {
+                targets.push("ai".into());
+            }
+            state.manager.broadcast_event(json!({ "type": "refresh", "targets": targets }));
             Json(res).into_response()
         }
         Err(e) => app_err_resp(&state.ctx.db, e),

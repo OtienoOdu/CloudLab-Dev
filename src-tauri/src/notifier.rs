@@ -157,6 +157,15 @@ pub fn dispatch_activity_event(event: &ActivityEvent) {
 }
 
 /// Directly emit a cross-device notification (e.g., incoming pairing request, AI approval, test).
+pub fn broadcast_mobile_refresh(targets: &[String]) {
+    if let Some(hub) = GLOBAL_HUB.get() {
+        hub.mobile.broadcast_event(json!({
+            "type": "refresh",
+            "targets": targets
+        }));
+    }
+}
+
 pub fn notify_direct(
     event_type: &str,
     category: &str,

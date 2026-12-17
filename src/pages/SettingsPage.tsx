@@ -497,7 +497,7 @@ export function SettingsPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="font-semibold text-ink">
-              Software Updates (OTA) — CloudLab v{otaState?.currentVersion ?? "1.6.3"}
+              Software Updates (OTA) — CloudLab v{otaState?.currentVersion ?? "1.6.4"}
             </div>
             <div className="mt-0.5 text-[11px] text-ink-muted">
               Automatically checks <code className="font-mono">OtienoOdu/CloudLab</code> GitHub Releases with Ed25519 signature verification and in-place passive upgrades.

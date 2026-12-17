@@ -502,6 +502,9 @@ export function MobileApp() {
   const [aiInput, setAiInput] = React.useState("");
   const [aiSending, setAiSending] = React.useState(false);
   const aiEndRef = React.useRef<HTMLDivElement | null>(null);
+  const loadAiRef = React.useRef<(() => Promise<void>) | null>(null);
+  const tabRef = React.useRef<MobileTab>(tab);
+  tabRef.current = tab;
 
   // Native Android OTA Updater State
   const androidOtaSupported = React.useMemo(() => isAndroidNativeUpdaterAvailable(), []);
@@ -760,6 +763,10 @@ export function MobileApp() {
             } else if (msg.type === "refresh") {
               if (!document.hidden) {
                 void refreshOverview();
+                const targets = Array.isArray(msg.targets) ? msg.targets : [];
+                if (tabRef.current === "ai" || targets.includes("ai")) {
+                  void loadAiRef.current?.();
+                }
               }
             }
           } catch {
@@ -836,6 +843,7 @@ export function MobileApp() {
       // ignore
     }
   }, [pairing, activeThreadId]);
+  loadAiRef.current = loadAi;
 
   React.useEffect(() => {
     if (tab === "ai" && pairing) void loadAi();
@@ -993,7 +1001,7 @@ export function MobileApp() {
         `/api/m/ai/threads/${res.threadId}/messages`
       );
       setAiMessages(msgs);
-      if (res.refreshTargets?.length) void refreshOverview();
+      void refreshOverview();
     } catch (e) {
       showNotice("err", e instanceof Error ? e.message : "CloudLab AI request failed.");
     } finally {
@@ -1656,6 +1664,43 @@ export function MobileApp() {
                   </div>
                 ) : (
                   <div className="w-full rounded-xl border border-border bg-surface p-3.5 space-y-2.5">
+                    {msg.toolEvents && msg.toolEvents.length > 0 && (
+                      <details className="rounded-lg border border-border bg-canvas/80 text-[11px]">
+                        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-2.5 py-1.5 font-medium text-ink-secondary">
+                          <span className="flex items-center gap-1.5">
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-status-ok" />
+                            <span>
+                              Executed {msg.toolEvents.length} real CloudLab tool
+                              {msg.toolEvents.length === 1 ? "" : "s"}
+                            </span>
+                          </span>
+                          <span className="text-[10px] text-ink-muted">Details</span>
+                        </summary>
+                        <div className="divide-y divide-border/70 border-t border-border px-2.5 py-1.5 space-y-1">
+                          {msg.toolEvents.map((t) => (
+                            <div key={t.id} className="pt-1 first:pt-0">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={`h-1.5 w-1.5 rounded-full ${
+                                    t.status === "success"
+                                      ? "bg-status-ok"
+                                      : t.status === "error"
+                                      ? "bg-danger"
+                                      : "bg-status-warn"
+                                  }`}
+                                />
+                                <span className="font-mono text-[10px] font-medium text-ink">
+                                  {t.tool}
+                                </span>
+                              </div>
+                              <div className="pl-3 text-[10.5px] text-ink-secondary break-words">
+                                {t.summary}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    )}
                     {msg.content && <AiMarkdown content={msg.content} />}
                     {msg.pendingActions?.map((act) => {
                       const isDestr = act.risk === "destructive";

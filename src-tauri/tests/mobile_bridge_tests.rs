@@ -628,6 +628,27 @@ fn subq_provider_temperature_and_stage_app_tool_schema() {
     assert!(props.contains_key("diskGb"));
 }
 
+fn ai_anti_hallucination_guardrail_and_history_sanitizer() {
+    use cloudlab_lib::ai::{
+        looks_like_hallucinated_tool_execution, strip_synthetic_action_lines,
+    };
+
+    let fake_reply = "On it. Checking project...\n\n[action `preview_local_project` (folder: D:\\Apps\\Test) -> executed: 18 files]\n\n[action `create_droplet` (Create Droplet 'verdant') -> executed: Started provisioning 'verdant']\n\nDroplet created: verdant";
+    assert!(
+        looks_like_hallucinated_tool_execution(fake_reply),
+        "Must catch simulated `[action ... -> executed: ...]` text"
+    );
+
+    let sanitized = strip_synthetic_action_lines(fake_reply);
+    assert!(!sanitized.contains("[action"));
+    assert!(sanitized.contains("On it. Checking project..."));
+    assert!(sanitized.contains("Droplet created: verdant"));
+
+    // Normal Markdown responses must never false-positive
+    let normal = "### Summary\n\n| Droplet | Status |\n|---|---|\n| `canvas-staging` | Running |\n\nClick **Approve & Run** below.";
+    assert!(!looks_like_hallucinated_tool_execution(normal));
+}
+
 fn main() {
     desktop_identity_key_dpapi_persistence_roundtrip();
     println!("PASS: desktop_identity_key_dpapi_persistence_roundtrip");
@@ -647,5 +668,7 @@ fn main() {
     println!("PASS: ssh_key_auto_dedup_and_log_activity_non_deadlock");
     subq_provider_temperature_and_stage_app_tool_schema();
     println!("PASS: subq_provider_temperature_and_stage_app_tool_schema");
-    println!("All 9 mobile_bridge_tests passed!");
+    ai_anti_hallucination_guardrail_and_history_sanitizer();
+    println!("PASS: ai_anti_hallucination_guardrail_and_history_sanitizer");
+    println!("All 10 mobile_bridge_tests passed!");
 }
