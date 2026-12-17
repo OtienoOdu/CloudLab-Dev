@@ -96,6 +96,8 @@ export const api = {
   getSettings: () => assertDesktop(() => invoke<AppSettings>("get_settings")),
   saveSettings: (settings: AppSettings) =>
     assertDesktop(() => invoke<AppSettings>("save_settings", { settings })),
+  sendTestNotification: () =>
+    assertDesktop(() => invoke<void>("send_test_notification")),
   getPreflightDiagnostics: () =>
     assertDesktop(() => invoke<PreflightDiagnostics>("get_preflight_diagnostics")),
   getHostSystemInfo: () =>

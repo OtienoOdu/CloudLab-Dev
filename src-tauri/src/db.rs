@@ -523,6 +523,12 @@ impl Database {
             notifications_enabled: get_val("notifications_enabled")
                 .map(|v| v == "true")
                 .unwrap_or(true),
+            notification_sound_enabled: get_val("notification_sound_enabled")
+                .map(|v| v == "true")
+                .unwrap_or(true),
+            notify_only_when_unfocused: get_val("notify_only_when_unfocused")
+                .map(|v| v == "true")
+                .unwrap_or(false),
             auto_cleanup_failed: get_val("auto_cleanup_failed")
                 .map(|v| v == "true")
                 .unwrap_or(true),
@@ -541,7 +547,7 @@ impl Database {
 
     pub fn save_settings(&self, s: &AppSettings) -> AppResult<()> {
         let conn = self.conn()?;
-        let pairs: [(&str, String); 16] = [
+        let pairs: [(&str, String); 18] = [
             ("vbox_manage_path", s.vbox_manage_path.clone()),
             ("vm_storage_dir", s.vm_storage_dir.clone()),
             ("image_cache_dir", s.image_cache_dir.clone()),
@@ -556,6 +562,14 @@ impl Database {
             ("theme", s.theme.clone()),
             ("terminal_font_size", s.terminal_font_size.to_string()),
             ("notifications_enabled", s.notifications_enabled.to_string()),
+            (
+                "notification_sound_enabled",
+                s.notification_sound_enabled.to_string(),
+            ),
+            (
+                "notify_only_when_unfocused",
+                s.notify_only_when_unfocused.to_string(),
+            ),
             ("auto_cleanup_failed", s.auto_cleanup_failed.to_string()),
             ("onboarding_completed", s.onboarding_completed.to_string()),
             ("auto_check_updates", s.auto_check_updates.to_string()),
@@ -617,6 +631,7 @@ impl Database {
              )",
             [],
         );
+        crate::notifier::dispatch_activity_event(&event);
         Ok(event)
     }
 

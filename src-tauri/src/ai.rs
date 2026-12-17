@@ -1064,6 +1064,19 @@ async fn run_agent_loop(
                     usage: None,
                 },
             );
+            let first_action = pending_actions
+                .first()
+                .map(|a| a.title.clone())
+                .unwrap_or_else(|| "Review pending AI action".into());
+            crate::notifier::notify_direct(
+                "ai_approval_required",
+                "ai",
+                "warning",
+                &format!("CloudLab AI needs approval ({} action)", pending_actions.len()),
+                &first_action,
+                None,
+                false,
+            );
             final_text = if call_res.text.trim().is_empty() {
                 format!(
                     "I have inspected your workspace and prepared **{} action(s)** below. Review the exact parameters and click **Approve & Run** to execute.",

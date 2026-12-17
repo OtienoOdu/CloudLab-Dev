@@ -68,6 +68,10 @@ pub struct AppSettings {
     pub theme: String,
     pub terminal_font_size: u32,
     pub notifications_enabled: bool,
+    #[serde(default = "default_true")]
+    pub notification_sound_enabled: bool,
+    #[serde(default)]
+    pub notify_only_when_unfocused: bool,
     pub auto_cleanup_failed: bool,
     pub onboarding_completed: bool,
     #[serde(default = "default_true")]

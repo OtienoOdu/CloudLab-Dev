@@ -14,6 +14,7 @@ pub mod learning;
 pub mod mobile_bridge;
 pub mod models;
 pub mod monitor;
+pub mod notifier;
 pub mod platform;
 pub mod projects;
 pub mod provisioner;
@@ -63,6 +64,30 @@ impl AppState {
             updater: self.updater.clone(),
         }
     }
+}
+
+#[tauri::command]
+async fn send_test_notification(state: State<'_, AppState>) -> AppResult<()> {
+    let paired_count = state.db.list_paired_mobile_devices().map(|d| d.len()).unwrap_or(0);
+    let body = if paired_count > 0 {
+        format!(
+            "Windows OS notification + sound active, and broadcast sent to {} paired mobile device(s).",
+            paired_count
+        )
+    } else {
+        "Windows OS notification + sound is working! Pair a phone to receive alerts on Android too."
+            .to_string()
+    };
+    notifier::notify_direct(
+        "test_notification",
+        "system",
+        "success",
+        "CloudLab Notifications Active",
+        &body,
+        None,
+        true,
+    );
+    Ok(())
 }
 
 #[tauri::command]
@@ -2000,6 +2025,14 @@ pub fn run() {
                 }
             }
             let handle = app.handle().clone();
+            {
+                let st = app.state::<AppState>();
+                notifier::init_global_notifier(
+                    app.handle().clone(),
+                    st.db.clone(),
+                    st.mobile.clone(),
+                );
+            }
             // Auto-start Mobile Companion Bridge ONLY if user previously enabled it
             let mob_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -2062,6 +2095,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_settings,
             save_settings,
+            send_test_notification,
             get_preflight_diagnostics,
             get_host_system_info,
             validate_allocation,

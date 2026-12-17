@@ -1171,6 +1171,18 @@ async fn api_pair_request(
     if let Some(ref app) = state.ctx.app {
         let _ = app.emit("mobile-pairing-request", &prompt_to_emit);
     }
+    crate::notifier::notify_direct(
+        "mobile_pairing_request",
+        "security",
+        "info",
+        &format!("Mobile Pairing Request: {}", prompt_to_emit.device_name),
+        &format!(
+            "Confirm 6-digit code {} in CloudLab Desktop Settings to approve.",
+            prompt_to_emit.sas_code
+        ),
+        None,
+        false,
+    );
 
     Json(json!({
         "status": "pending_approval",

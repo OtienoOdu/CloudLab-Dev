@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   ArrowLeft,
+  Bell,
   Camera,
   CheckCircle2,
   Cpu,
@@ -43,6 +44,16 @@ import {
   type AndroidUpdateCheckResult,
   type AndroidUpdateProgress,
 } from "@/mobile/androidUpdater";
+import {
+  getMobileNotifStatus,
+  isAndroidNativeNotifierAvailable,
+  loadMobileNotifPrefs,
+  requestMobileNotifPermission,
+  saveMobileNotifPrefs,
+  setAndroidBackgroundAlerts,
+  showMobileNotification,
+  type MobileNotifPrefs,
+} from "@/mobile/androidNotifier";
 import {
   buildSignedWsUrl,
   clearStoredPairing,
@@ -502,6 +513,70 @@ export function MobileApp() {
   const [otaShowChangelog, setOtaShowChangelog] = React.useState(false);
   const [otaMessage, setOtaMessage] = React.useState<string | null>(null);
 
+  // Native Android / PWA Push Notification State
+  const androidNotifSupported = React.useMemo(() => isAndroidNativeNotifierAvailable(), []);
+  const [notifPrefs, setNotifPrefs] = React.useState<MobileNotifPrefs>(() => loadMobileNotifPrefs());
+  const notifPrefsRef = React.useRef<MobileNotifPrefs>(notifPrefs);
+  notifPrefsRef.current = notifPrefs;
+  const [notifGranted, setNotifGranted] = React.useState(false);
+  const [bgServiceActive, setBgServiceActive] = React.useState(false);
+  const seenNotifIdsRef = React.useRef<Set<string>>(new Set());
+
+  const updateNotifPrefs = React.useCallback(
+    async (patch: Partial<MobileNotifPrefs>) => {
+      const next: MobileNotifPrefs = { ...notifPrefsRef.current, ...patch };
+      setNotifPrefs(next);
+      notifPrefsRef.current = next;
+      saveMobileNotifPrefs(next);
+
+      if (next.enabled) {
+        const granted = await requestMobileNotifPermission();
+        setNotifGranted(granted);
+        if (androidNotifSupported && pairing) {
+          const running = await setAndroidBackgroundAlerts(
+            granted && next.backgroundMonitor,
+            overview?.desktopName || pairing.desktopName
+          );
+          setBgServiceActive(running);
+        }
+      } else if (androidNotifSupported) {
+        await setAndroidBackgroundAlerts(false, pairing?.desktopName || "CloudLab Desktop");
+        setBgServiceActive(false);
+      }
+    },
+    [androidNotifSupported, overview?.desktopName, pairing]
+  );
+
+  // Sync notification permission & Android background alert service once paired
+  React.useEffect(() => {
+    if (!pairing) {
+      if (androidNotifSupported) {
+        void setAndroidBackgroundAlerts(false, "CloudLab Desktop");
+        setBgServiceActive(false);
+      }
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      let st = await getMobileNotifStatus();
+      if (!st.granted && notifPrefsRef.current.enabled) {
+        const granted = await requestMobileNotifPermission();
+        st = { ...st, granted };
+      }
+      if (cancelled) return;
+      setNotifGranted(st.granted);
+      if (androidNotifSupported && st.granted && notifPrefsRef.current.enabled && notifPrefsRef.current.backgroundMonitor) {
+        const running = await setAndroidBackgroundAlerts(true, pairing.desktopName);
+        if (!cancelled) setBgServiceActive(running);
+      } else if (androidNotifSupported) {
+        setBgServiceActive(st.backgroundRunning);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pairing, androidNotifSupported]);
+
   const runAndroidOtaCheck = React.useCallback(async (silent = false) => {
     if (!androidOtaSupported) return;
     setOtaChecking(true);
@@ -615,13 +690,15 @@ export function MobileApp() {
     let alive = true;
 
     const connectWs = async () => {
-      if (!alive || document.hidden) return;
+      const keepAliveInBg =
+        androidNotifSupported && notifPrefsRef.current.enabled && notifPrefsRef.current.backgroundMonitor;
+      if (!alive || (document.hidden && !keepAliveInBg)) return;
       if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
         return;
       }
       try {
         const url = await buildSignedWsUrl(pairing);
-        if (!alive || document.hidden) return;
+        if (!alive) return;
         ws = new WebSocket(url);
         ws.onopen = () => {
           setWsLive(true);
@@ -630,7 +707,9 @@ export function MobileApp() {
         ws.onclose = () => {
           setWsLive(false);
           ws = null;
-          if (alive && !document.hidden) {
+          const bgOk =
+            androidNotifSupported && notifPrefsRef.current.enabled && notifPrefsRef.current.backgroundMonitor;
+          if (alive && (!document.hidden || bgOk)) {
             if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
             reconnectTimer = window.setTimeout(() => void connectWs(), 5000);
           }
@@ -642,12 +721,46 @@ export function MobileApp() {
           try {
             const msg = JSON.parse(String(ev.data));
             if (msg.type === "revoked") {
+              if (androidNotifSupported) {
+                void setAndroidBackgroundAlerts(false, pairing.desktopName);
+              }
               void clearStoredPairing().then(() => {
                 localStorage.removeItem("cloudlab_mobile_overview_cache_v1");
                 setPairing(null);
               });
+            } else if (msg.type === "notification") {
+              const nid = String(msg.id || `${msg.eventType}-${msg.createdAt}`);
+              if (!seenNotifIdsRef.current.has(nid)) {
+                seenNotifIdsRef.current.add(nid);
+                if (seenNotifIdsRef.current.size > 200) {
+                  seenNotifIdsRef.current.clear();
+                  seenNotifIdsRef.current.add(nid);
+                }
+                const prefs = notifPrefsRef.current;
+                const title = String(msg.title || "CloudLab Alert");
+                const body = String(msg.body || "");
+                const severity = String(msg.severity || "info");
+                const category = String(msg.category || "system");
+                if (!document.hidden) {
+                  showNotice(
+                    severity === "error" ? "err" : severity === "success" ? "ok" : "info",
+                    title
+                  );
+                }
+                if (prefs.enabled) {
+                  void showMobileNotification({
+                    title,
+                    body,
+                    category,
+                    severity,
+                    playSound: prefs.sound && msg.playSound !== false,
+                  });
+                }
+              }
             } else if (msg.type === "refresh") {
-              void refreshOverview();
+              if (!document.hidden) {
+                void refreshOverview();
+              }
             }
           } catch {
             // ignore
@@ -655,7 +768,9 @@ export function MobileApp() {
         };
       } catch {
         setWsLive(false);
-        if (alive && !document.hidden) {
+        const bgOk =
+          androidNotifSupported && notifPrefsRef.current.enabled && notifPrefsRef.current.backgroundMonitor;
+        if (alive && (!document.hidden || bgOk)) {
           if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
           reconnectTimer = window.setTimeout(() => void connectWs(), 6000);
         }
@@ -664,7 +779,7 @@ export function MobileApp() {
 
     void connectWs();
 
-    // Pause polling while screen is off / app is backgrounded so stale timestamps never queue
+    // Pause full-overview HTTP polling while screen is off to save battery (live WS still delivers instant alerts)
     const poll = window.setInterval(() => {
       if (!document.hidden) {
         void refreshOverview();
@@ -676,10 +791,13 @@ export function MobileApp() {
         void refreshOverview();
         void connectWs();
       } else {
-        // Cleanly close socket while screen off; will reconnect immediately on resume
-        ws?.close();
-        ws = null;
-        setWsLive(false);
+        const bgOk =
+          androidNotifSupported && notifPrefsRef.current.enabled && notifPrefsRef.current.backgroundMonitor;
+        if (!bgOk) {
+          ws?.close();
+          ws = null;
+          setWsLive(false);
+        }
       }
     };
 
@@ -1619,6 +1737,89 @@ export function MobileApp() {
         ) : (
           /* Activity & Device Security Tab */
           <div className="space-y-4">
+            {/* Mobile Alerts & Sound Settings Card */}
+            <div className="rounded-xl border border-border bg-surface p-4 space-y-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2 font-semibold text-ink">
+                    <Bell className="h-4 w-4 text-brand-text" />
+                    Notifications &amp; Sound
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-ink-muted">
+                    {notifGranted
+                      ? bgServiceActive
+                        ? "Active in foreground & background"
+                        : "Permission granted"
+                      : "Grant notification permission for alerts"}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const ok = await requestMobileNotifPermission();
+                    setNotifGranted(ok);
+                    if (!ok) {
+                      showNotice("err", "Enable Notifications for CloudLab in Android App Settings.");
+                      return;
+                    }
+                    const shown = await showMobileNotification({
+                      title: "CloudLab Mobile Alerts Active",
+                      body: "You will now receive Droplet, deployment, tunnel, AI, and error alerts with sound.",
+                      category: "system",
+                      severity: "success",
+                      playSound: notifPrefs.sound,
+                    });
+                    if (shown) showNotice("ok", "Test notification triggered!");
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border-strong bg-surface-elevated px-2.5 py-1.5 text-[11px] font-medium text-ink"
+                >
+                  <Bell className="h-3 w-3" />
+                  Test Alert
+                </button>
+              </div>
+
+              <div className="space-y-2 rounded-lg border border-border bg-canvas p-3">
+                <label className="flex items-center justify-between gap-3">
+                  <span className="text-ink">System Notifications</span>
+                  <input
+                    type="checkbox"
+                    checked={notifPrefs.enabled}
+                    onChange={(e) => void updateNotifPrefs({ enabled: e.target.checked })}
+                    className="h-4 w-4 accent-brand"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-3">
+                  <span className="text-ink">Sound &amp; Vibration</span>
+                  <input
+                    type="checkbox"
+                    disabled={!notifPrefs.enabled}
+                    checked={notifPrefs.sound}
+                    onChange={(e) => void updateNotifPrefs({ sound: e.target.checked })}
+                    className="h-4 w-4 accent-brand disabled:opacity-40"
+                  />
+                </label>
+                {androidNotifSupported && (
+                  <label className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-ink">Background Alerts</div>
+                      <div className="text-[10.5px] text-ink-muted">
+                        Receive alerts with sound while in other apps or screen off
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      disabled={!notifPrefs.enabled}
+                      checked={notifPrefs.backgroundMonitor}
+                      onChange={(e) =>
+                        void updateNotifPrefs({ backgroundMonitor: e.target.checked })
+                      }
+                      className="h-4 w-4 accent-brand disabled:opacity-40"
+                    />
+                  </label>
+                )}
+              </div>
+            </div>
+
             {/* Native Android OTA Updates Card */}
             {androidOtaSupported && (
               <div className="rounded-xl border border-border bg-surface p-4 space-y-3 text-xs">
@@ -1749,6 +1950,9 @@ export function MobileApp() {
               <button
                 type="button"
                 onClick={() => {
+                  if (androidNotifSupported) {
+                    void setAndroidBackgroundAlerts(false, pairing.desktopName);
+                  }
                   localStorage.removeItem("cloudlab_mobile_overview_cache_v1");
                   void clearStoredPairing().then(() => setPairing(null));
                 }}

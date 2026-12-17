@@ -23,6 +23,8 @@ export interface AppSettings {
   theme: "dark" | "light" | string;
   terminalFontSize: number;
   notificationsEnabled: boolean;
+  notificationSoundEnabled?: boolean;
+  notifyOnlyWhenUnfocused?: boolean;
   autoCleanupFailed: boolean;
   onboardingCompleted: boolean;
   autoCheckUpdates?: boolean;

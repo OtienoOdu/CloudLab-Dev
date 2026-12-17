@@ -1,6 +1,7 @@
 import React from "react";
 import { useNavigate } from "react-router-dom";
 import {
+  Bell,
   CheckCircle2,
   Copy,
   Download,
@@ -264,6 +265,84 @@ export function SettingsPage() {
             </div>
           </div>
 
+          {/* Desktop & Cross-Device OS Notifications */}
+          <div className="border-t border-border pt-4 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Bell className="h-3.5 w-3.5 text-brand-text" />
+                <div>
+                  <div className="font-semibold text-ink">
+                    OS Notifications &amp; Sound (Windows + Paired Mobile)
+                  </div>
+                  <div className="text-[11px] text-ink-muted">
+                    Send native Windows Action Center banners with sound and real-time Android alerts for Droplets, deployments, tunnels, AI approvals, and errors.
+                  </div>
+                </div>
+              </div>
+              <Button
+                variant="outline"
+                size="xs"
+                type="button"
+                onClick={() => {
+                  void api
+                    .sendTestNotification()
+                    .then(() =>
+                      pushToast({
+                        title: "Test notification sent",
+                        description: "Check Windows Action Center and your paired phone.",
+                        tone: "success",
+                      })
+                    )
+                    .catch((e) =>
+                      pushToast({
+                        title: "Test notification failed",
+                        description: formatApiError(e),
+                        tone: "error",
+                      })
+                    );
+                }}
+              >
+                <Bell className="h-3 w-3" />
+                Test Notification
+              </Button>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 rounded-md border border-border bg-canvas p-3">
+              <div className="flex items-center justify-between gap-2 text-ink">
+                <span>Windows OS Notifications</span>
+                <Switch
+                  checked={form.notificationsEnabled ?? true}
+                  onCheckedChange={(checked) => {
+                    const next = { ...form, notificationsEnabled: checked };
+                    setForm(next);
+                    void updateSettings(next);
+                  }}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2 text-ink">
+                <span>Play Notification Sound</span>
+                <Switch
+                  checked={form.notificationSoundEnabled ?? true}
+                  onCheckedChange={(checked) => {
+                    const next = { ...form, notificationSoundEnabled: checked };
+                    setForm(next);
+                    void updateSettings(next);
+                  }}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2 text-ink">
+                <span>Only when unfocused</span>
+                <Switch
+                  checked={form.notifyOnlyWhenUnfocused ?? false}
+                  onCheckedChange={(checked) => {
+                    const next = { ...form, notifyOnlyWhenUnfocused: checked };
+                    setForm(next);
+                    void updateSettings(next);
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
             <label className="flex items-center gap-2 text-xs text-ink-secondary">
               <input
@@ -418,7 +497,7 @@ export function SettingsPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="font-semibold text-ink">
-              Software Updates (OTA) — CloudLab v{otaState?.currentVersion ?? "1.5.0"}
+              Software Updates (OTA) — CloudLab v{otaState?.currentVersion ?? "1.6.0"}
             </div>
             <div className="mt-0.5 text-[11px] text-ink-muted">
               Automatically checks <code className="font-mono">OtienoOdu/CloudLab</code> GitHub Releases with Ed25519 signature verification and in-place passive upgrades.
