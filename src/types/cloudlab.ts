@@ -628,6 +628,7 @@ export interface AiConfig {
     | "gemini"
     | "openai"
     | "anthropic"
+    | "subq"
     | "openrouter"
     | "groq"
     | "ollama"

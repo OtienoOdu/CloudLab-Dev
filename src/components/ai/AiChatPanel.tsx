@@ -8,6 +8,9 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  FileArchive,
+  FileKey2,
+  FolderOpen,
   History,
   KeyRound,
   Loader2,
@@ -66,6 +69,12 @@ const PROVIDER_META: Record<
     defaultEndpoint: "",
     pinned: "https://api.anthropic.com/v1",
   },
+  subq: {
+    label: "SubQ AI (Savant)",
+    models: ["subq-savant-latest", "subq-savant-1.4"],
+    defaultEndpoint: "",
+    pinned: "https://api.subq.ai/v1",
+  },
   openrouter: {
     label: "OpenRouter",
     models: ["anthropic/claude-sonnet-4", "openai/gpt-4.1-mini", "google/gemini-2.5-flash"],
@@ -92,9 +101,29 @@ const PROVIDER_META: Record<
 
 const QUICK_PROMPTS = [
   "Inspect my Droplets, Domains, and Host capacity and summarize everything in a table",
+  "Create a new Ubuntu Droplet, import my attached project folder or ZIP, and deploy it",
   "Add staging.example.com to my running Droplet via Cloudflare Tunnel and verify HTTPS",
-  "Create a 2 vCPU, 4 GB Ubuntu 24.04 Droplet named app-staging with Docker preinstalled",
   "Check UFW firewall rules and run a DigitalOcean Pre-Flight audit on my running Droplet",
+];
+
+type AiProjectAttachment = {
+  kind: "folder" | "zip" | "env";
+  path: string;
+  label: string;
+  detail: string;
+};
+
+const DEFAULT_PREVIEW_EXCLUSIONS = [
+  "node_modules",
+  ".git",
+  "dist",
+  "build",
+  ".next",
+  ".venv",
+  "venv",
+  "__pycache__",
+  "target",
+  ".cache",
 ];
 
 function formatParamValue(val: unknown): string {
@@ -506,6 +535,8 @@ export function AiChatPanel({
   const [messages, setMessages] = React.useState<AiMessageRecord[]>([]);
 
   const [input, setInput] = React.useState("");
+  const [attachments, setAttachments] = React.useState<AiProjectAttachment[]>([]);
+  const [attaching, setAttaching] = React.useState(false);
   const [running, setRunning] = React.useState(false);
   const [activeRunId, setActiveRunId] = React.useState<string | null>(null);
   const [streamingText, setStreamingText] = React.useState("");
@@ -718,12 +749,108 @@ export function AiChatPanel({
     }
   };
 
+  const handleAttachProject = async (kind: "folder" | "zip" | "env") => {
+    if (attaching || running) return;
+    if (!isTauriRuntime()) {
+      pushToast({
+        title: "Desktop runtime required",
+        description: "Native folder and file pickers require the CloudLab desktop app.",
+        tone: "info",
+      });
+      return;
+    }
+    setAttaching(true);
+    try {
+      const picked =
+        kind === "folder"
+          ? await api.pickProjectFolder()
+          : kind === "zip"
+          ? await api.pickZipFile()
+          : await api.pickEnvFile();
+      if (!picked) return;
+
+      if (kind === "env") {
+        const baseName = picked.split(/[\\/]/).pop() || ".env";
+        if (!baseName.toLowerCase().startsWith(".env")) {
+          pushToast({
+            title: "Select a .env file",
+            description: "For security, only .env* files (e.g. .env, .env.production) can be attached for direct DPAPI vault loading.",
+            tone: "error",
+          });
+          return;
+        }
+        setAttachments((prev) => [
+          ...prev.filter((a) => a.kind !== "env"),
+          {
+            kind: "env",
+            path: picked,
+            label: baseName,
+            detail: "DPAPI vault load (values never sent to LLM)",
+          },
+        ]);
+        return;
+      }
+
+      const preview =
+        kind === "zip"
+          ? await api.previewZipProject(picked, DEFAULT_PREVIEW_EXCLUSIONS, 500)
+          : await api.previewFolderProject(picked, DEFAULT_PREVIEW_EXCLUSIONS);
+      const frameworks = Array.from(
+        new Set(preview.detectedServices.map((s) => s.framework).filter(Boolean))
+      );
+      const summaryParts = [
+        `${preview.totalFiles} files`,
+        preview.hasDockerCompose ? "Docker Compose" : null,
+        frameworks.length > 0 ? frameworks.slice(0, 3).join(", ") : null,
+      ].filter(Boolean);
+
+      setAttachments((prev) => [
+        ...prev.filter((a) => a.kind !== "folder" && a.kind !== "zip"),
+        {
+          kind,
+          path: picked,
+          label: preview.suggestedName || picked.split(/[\\/]/).pop() || "project",
+          detail: summaryParts.join(" · ") || (kind === "zip" ? "ZIP archive" : "Local folder"),
+        },
+      ]);
+    } catch (err) {
+      pushToast({
+        title: `Could not attach ${kind === "env" ? ".env file" : kind}`,
+        description: formatApiError(err),
+        tone: "error",
+      });
+    } finally {
+      setAttaching(false);
+    }
+  };
+
   const handleSend = async (textOverride?: string) => {
-    const prompt = (textOverride ?? input).trim();
-    if (!prompt || running) return;
+    const rawText = (textOverride ?? input).trim();
+    const activeAttachments = textOverride ? [] : attachments;
+    if ((!rawText && activeAttachments.length === 0) || running) return;
+
+    let prompt = rawText;
+    if (activeAttachments.length > 0) {
+      const attachmentLines = activeAttachments.map((a) => {
+        if (a.kind === "folder") {
+          return `- Attached Project Folder: \`${a.path}\` (name: \`${a.label}\`, ${a.detail})`;
+        }
+        if (a.kind === "zip") {
+          return `- Attached Project ZIP: \`${a.path}\` (name: \`${a.label}\`, ${a.detail})`;
+        }
+        return `- Attached Environment File: \`${a.path}\` (load directly from disk into DPAPI vault via \`envFilePath\` / \`load_env_file\` — secret values never enter chat)`;
+      });
+      const userGoal =
+        rawText ||
+        "Inspect this attached project, create (or reuse) a suitable Ubuntu Droplet, import the project, and deploy it.";
+      prompt = `${userGoal}\n\n### Attached Local Project Context\n${attachmentLines.join("\n")}`;
+    }
 
     const runId = `run-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    if (!textOverride) setInput("");
+    if (!textOverride) {
+      setInput("");
+      setAttachments([]);
+    }
     setRunning(true);
     setActiveRunId(runId);
     setStreamingText("");
@@ -1222,7 +1349,7 @@ export function AiChatPanel({
             {!aiConfig.hasApiKey && aiConfig.provider !== "ollama" && (
               <div className="flex items-center justify-between gap-2 rounded-md border border-brand/40 bg-brand-subtle/30 px-3 py-2.5 text-xs">
                 <span className="text-ink-secondary">
-                  Add your own API key (Gemini, OpenAI, Anthropic, OpenRouter, Groq) or switch to local Ollama.
+                  Add your own API key (Gemini, OpenAI, Anthropic, SubQ AI, OpenRouter, Groq) or switch to local Ollama.
                 </span>
                 <Button variant="primary" size="xs" onClick={() => setShowConfig(true)}>
                   Configure
@@ -1339,7 +1466,7 @@ export function AiChatPanel({
         <div ref={bottomRef} />
       </div>
 
-      {/* Multi-line Composer */}
+      {/* Multi-line Composer with Native Project Folder / ZIP / .env Attach */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -1347,6 +1474,84 @@ export function AiChatPanel({
         }}
         className="shrink-0 border-t border-border bg-surface p-3"
       >
+        {attachments.length > 0 && (
+          <div className="mb-2 flex flex-wrap gap-1.5">
+            {attachments.map((att) => (
+              <div
+                key={`${att.kind}-${att.path}`}
+                title={att.path}
+                className="flex max-w-full items-center gap-1.5 rounded-md border border-brand/40 bg-brand-subtle/30 px-2 py-1 text-[11px]"
+              >
+                {att.kind === "folder" ? (
+                  <FolderOpen className="h-3.5 w-3.5 shrink-0 text-brand-text" />
+                ) : att.kind === "zip" ? (
+                  <FileArchive className="h-3.5 w-3.5 shrink-0 text-brand-text" />
+                ) : (
+                  <FileKey2 className="h-3.5 w-3.5 shrink-0 text-status-ok" />
+                )}
+                <div className="min-w-0">
+                  <div className="truncate font-medium text-ink">{att.label}</div>
+                  <div className="truncate text-[10px] text-ink-secondary">{att.detail}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setAttachments((prev) =>
+                      prev.filter((item) => !(item.kind === att.kind && item.path === att.path))
+                    )
+                  }
+                  className="ml-0.5 rounded p-0.5 text-ink-muted hover:bg-surface hover:text-ink"
+                  title="Remove attachment"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="mb-2 flex items-center justify-between gap-1.5">
+          <div className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              disabled={attaching || running}
+              onClick={() => void handleAttachProject("folder")}
+              className="inline-flex items-center gap-1 rounded border border-border bg-canvas px-2 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:border-border-strong hover:text-ink disabled:opacity-50"
+              title="Attach a Windows project folder (read-only scan; deploys inside Ubuntu VM)"
+            >
+              {attaching ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <FolderOpen className="h-3 w-3 text-brand-text" />
+              )}
+              <span>Attach Folder</span>
+            </button>
+            <button
+              type="button"
+              disabled={attaching || running}
+              onClick={() => void handleAttachProject("zip")}
+              className="inline-flex items-center gap-1 rounded border border-border bg-canvas px-2 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:border-border-strong hover:text-ink disabled:opacity-50"
+              title="Attach a project .zip archive (ZIP-slip protected; deploys inside Ubuntu VM)"
+            >
+              <FileArchive className="h-3 w-3 text-brand-text" />
+              <span>Attach ZIP</span>
+            </button>
+            <button
+              type="button"
+              disabled={attaching || running}
+              onClick={() => void handleAttachProject("env")}
+              className="inline-flex items-center gap-1 rounded border border-border bg-canvas px-2 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:border-border-strong hover:text-ink disabled:opacity-50"
+              title="Attach a .env file inside your project (encrypted directly into DPAPI vault; values never sent to LLM)"
+            >
+              <FileKey2 className="h-3 w-3 text-status-ok" />
+              <span>.env</span>
+            </button>
+          </div>
+          <span className="hidden text-[10px] text-ink-muted sm:inline">
+            Or paste any path / Git URL
+          </span>
+        </div>
+
         <div className="flex items-end gap-2">
           <textarea
             rows={2}
@@ -1358,7 +1563,11 @@ export function AiChatPanel({
                 void handleSend();
               }
             }}
-            placeholder="Ask anything or instruct CloudLab (e.g. add domain, deploy, diagnose)..."
+            placeholder={
+              attachments.length > 0
+                ? "Tell CloudLab AI what to do (e.g. 'Create a Droplet and deploy this app') or press Enter..."
+                : "Ask anything or attach a project folder/ZIP to create a Droplet & deploy..."
+            }
             className="max-h-32 min-h-[42px] flex-1 resize-none rounded-md border border-border-strong bg-canvas px-3 py-2 text-[12.5px] leading-snug text-ink focus:border-brand focus:outline-none"
           />
           {running ? (
@@ -1376,7 +1585,7 @@ export function AiChatPanel({
               variant="primary"
               size="sm"
               type="submit"
-              disabled={!input.trim()}
+              disabled={!input.trim() && attachments.length === 0}
               title="Send (Enter)"
             >
               <Send className="h-3.5 w-3.5" />

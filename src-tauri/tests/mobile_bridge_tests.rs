@@ -589,6 +589,45 @@ fn ssh_key_auto_dedup_and_log_activity_non_deadlock() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn subq_provider_temperature_and_stage_app_tool_schema() {
+    use cloudlab_lib::ai::model_disallows_custom_temperature;
+    use cloudlab_lib::ai_tools;
+    use cloudlab_lib::validation;
+
+    // 1. SubQ AI is a first-class host-pinned official provider
+    assert_eq!(validation::validate_ai_provider("subq").unwrap(), "subq");
+    assert_eq!(
+        validation::canonical_ai_endpoint("subq"),
+        Some("https://api.subq.ai/v1")
+    );
+    assert_eq!(
+        validation::validate_ai_endpoint("subq", "http://evil.example.com").unwrap(),
+        ""
+    );
+
+    // 2. Fixed-temperature reasoning models omit custom `temperature`
+    assert!(model_disallows_custom_temperature("subq", "https://api.subq.ai/v1", "subq-savant-1.4"));
+    assert!(model_disallows_custom_temperature("openai_compatible", "https://api.subq.ai/v1", "subq-savant-latest"));
+    assert!(model_disallows_custom_temperature("openai", "https://api.openai.com/v1", "o4-mini"));
+    assert!(model_disallows_custom_temperature("openai", "https://api.openai.com/v1", "gpt-5"));
+    assert!(!model_disallows_custom_temperature("openai", "https://api.openai.com/v1", "gpt-4.1-mini"));
+    assert!(!model_disallows_custom_temperature("openai_compatible", "https://api.deepseek.com/v1", "deepseek-chat"));
+
+    // 3. deploy_or_stage_project schema exposes folder/zip + VM sizing parameters
+    let specs = ai_tools::all_tool_specs();
+    let deploy_spec = specs
+        .iter()
+        .find(|s| s.name == "deploy_or_stage_project")
+        .expect("deploy_or_stage_project tool exists");
+    let props = deploy_spec.parameters["properties"].as_object().expect("properties object");
+    assert!(props.contains_key("projectPath"));
+    assert!(props.contains_key("sourceType"));
+    assert!(props.contains_key("envFilePath"));
+    assert!(props.contains_key("vcpus"));
+    assert!(props.contains_key("ramMb"));
+    assert!(props.contains_key("diskGb"));
+}
+
 fn main() {
     desktop_identity_key_dpapi_persistence_roundtrip();
     println!("PASS: desktop_identity_key_dpapi_persistence_roundtrip");
@@ -606,5 +645,7 @@ fn main() {
     println!("PASS: provision_coordinator_tracks_active_and_transient_states");
     ssh_key_auto_dedup_and_log_activity_non_deadlock();
     println!("PASS: ssh_key_auto_dedup_and_log_activity_non_deadlock");
-    println!("All 8 mobile_bridge_tests passed!");
+    subq_provider_temperature_and_stage_app_tool_schema();
+    println!("PASS: subq_provider_temperature_and_stage_app_tool_schema");
+    println!("All 9 mobile_bridge_tests passed!");
 }

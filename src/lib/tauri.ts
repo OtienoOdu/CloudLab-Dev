@@ -339,6 +339,15 @@ export const api = {
     });
     return typeof res === "string" ? res : null;
   },
+  pickEnvFile: async (): Promise<string | null> => {
+    if (!isTauriRuntime()) return null;
+    const res = await openFileDialog({
+      multiple: false,
+      directory: false,
+      title: "Select .env file (loaded directly into DPAPI vault)",
+    });
+    return typeof res === "string" ? res : null;
+  },
 
   // v0.2 Projects, Stack Detection & Full-Stack Deployment
   previewZipProject: (zipPath: string, exclusions?: string[], maxArchiveMb?: number) =>

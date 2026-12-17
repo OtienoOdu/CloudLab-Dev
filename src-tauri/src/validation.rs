@@ -589,11 +589,16 @@ fn ai_model_regex() -> &'static Regex {
 pub fn validate_ai_provider(provider: &str) -> AppResult<String> {
     let trimmed = provider.trim().to_lowercase();
     match trimmed.as_str() {
-        "gemini" | "openai" | "anthropic" | "openrouter" | "groq" | "ollama" | "openai_compatible" => {
-            Ok(trimmed)
-        }
+        "gemini"
+        | "openai"
+        | "anthropic"
+        | "openrouter"
+        | "groq"
+        | "subq"
+        | "ollama"
+        | "openai_compatible" => Ok(trimmed),
         _ => Err(CloudLabError::Validation(format!(
-            "Unsupported AI provider '{}'. Choose Gemini, OpenAI, Anthropic, OpenRouter, Groq, Ollama, or OpenAI-Compatible.",
+            "Unsupported AI provider '{}'. Choose Gemini, OpenAI, Anthropic, SubQ AI, OpenRouter, Groq, Ollama, or OpenAI-Compatible.",
             provider
         ))),
     }
@@ -626,6 +631,7 @@ pub fn canonical_ai_endpoint(provider: &str) -> Option<&'static str> {
         "anthropic" => Some("https://api.anthropic.com/v1"),
         "openrouter" => Some("https://openrouter.ai/api/v1"),
         "groq" => Some("https://api.groq.com/openai/v1"),
+        "subq" => Some("https://api.subq.ai/v1"),
         _ => None,
     }
 }

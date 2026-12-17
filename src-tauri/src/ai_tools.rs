@@ -335,12 +335,39 @@ pub fn describe_action(tool: &str, args: &Value) -> (String, String, &'static st
             "projects",
             Some("/projects".into()),
         ),
-        "deploy_or_stage_project" => (
-            format!("Deploy / Stage Application"),
-            format!("Mode '{}' targeting Droplet '{}'.", act, args["dropletId"].as_str().or(args["dropletName"].as_str()).unwrap_or("")),
-            "deployments",
-            Some("/deployments".into()),
-        ),
+        "deploy_or_stage_project" => {
+            if act == "stage_app" {
+                let pname = args["projectName"].as_str().unwrap_or("app");
+                let dname = args["dropletName"]
+                    .as_str()
+                    .or(args["dropletId"].as_str())
+                    .unwrap_or("app-staging");
+                let spath = args["projectPath"].as_str().unwrap_or("");
+                (
+                    format!("Create/Prepare Droplet '{}' & Deploy '{}'", dname, pname),
+                    format!(
+                        "Import '{}' ({}), ensure Droplet '{}' is running with swap & egress isolation, and deploy inside Ubuntu.",
+                        pname, spath, dname
+                    ),
+                    "deployments",
+                    Some("/projects".into()),
+                )
+            } else {
+                (
+                    "Deploy / Stage Application".into(),
+                    format!(
+                        "Mode '{}' targeting Droplet '{}'.",
+                        act,
+                        args["dropletId"]
+                            .as_str()
+                            .or(args["dropletName"].as_str())
+                            .unwrap_or("")
+                    ),
+                    "deployments",
+                    Some("/deployments".into()),
+                )
+            }
+        }
         "control_project_service" => (
             format!("{} Service '{}'", capitalize(act), args["serviceName"].as_str().unwrap_or("")),
             format!("Run '{}' on service '{}' in project '{}' on '{}'.", act, args["serviceName"].as_str().unwrap_or(""), args["projectSlug"].as_str().unwrap_or(""), d_ref),
@@ -711,19 +738,25 @@ pub fn all_tool_specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "deploy_or_stage_project",
             category: "deployments",
-            description: "Deploy an imported project to a Droplet, run a one-shot full-stack staging pipeline (create/reuse VM, swap, harden, import, deploy, preflight), or run a quick single-repo Git deployment.",
+            description: "Deploy an imported project to a Droplet, run a one-shot full-stack staging pipeline (validate local folder or ZIP, create/boot/reuse Ubuntu Droplet, provision swap & egress hardening, import project, load optional .env into DPAPI vault, run Pre-Build Doctor, and deploy), or run a quick single-repo Git deployment.",
             parameters: json!({
                 "type": "object",
                 "required": ["action"],
                 "properties": {
                     "action": { "type": "string", "enum": ["deploy", "stage_app", "deploy_git_quick"] },
                     "projectId": { "type": "string", "description": "Project name/slug/UUID (for deploy)." },
-                    "dropletId": { "type": "string", "description": "Droplet name or UUID." },
+                    "dropletId": { "type": "string", "description": "Existing Droplet name or UUID." },
                     "environment": { "type": "string", "default": "production" },
-                    "dropletName": { "type": "string", "description": "For stage_app." },
-                    "projectName": { "type": "string", "description": "For stage_app or deploy_git_quick." },
-                    "projectPath": { "type": "string", "description": "Windows project folder path for stage_app." },
-                    "envFilePath": { "type": "string", "description": "Optional .env path inside projectPath for stage_app." },
+                    "dropletName": { "type": "string", "description": "Target Droplet hostname for stage_app (created automatically if it does not exist)." },
+                    "projectName": { "type": "string", "description": "Project name for stage_app or deploy_git_quick." },
+                    "projectPath": { "type": "string", "description": "Absolute Windows path to project folder or .zip archive for stage_app." },
+                    "sourceType": { "type": "string", "enum": ["folder", "zip"], "description": "Optional source kind for stage_app (auto-detected from projectPath if omitted)." },
+                    "envFilePath": { "type": "string", "description": "Optional .env* file path inside projectPath for stage_app (loaded directly into DPAPI vault)." },
+                    "region": { "type": "string", "default": "nyc1", "enum": ["nyc1", "sfo3", "lon1", "ams3", "sgp1", "fra1", "nbo1"] },
+                    "osImageId": { "type": "string", "default": "ubuntu-24.04", "enum": ["ubuntu-24.04", "ubuntu-22.04"] },
+                    "vcpus": { "type": "integer", "default": 2, "description": "vCPUs if creating a new Droplet in stage_app." },
+                    "ramMb": { "type": "integer", "default": 4096, "description": "RAM in MB if creating a new Droplet in stage_app." },
+                    "diskGb": { "type": "integer", "default": 40, "description": "Disk in GB if creating a new Droplet in stage_app." },
                     "repoUrl": { "type": "string", "description": "Git repo URL for deploy_git_quick." },
                     "branch": { "type": "string", "default": "main" },
                     "runtime": { "type": "string", "enum": ["node", "python", "docker", "static"], "default": "node" },
@@ -2084,16 +2117,108 @@ pub async fn execute_tool(
                     }
                 }
                 "stage_app" => {
-                    let droplet_name = args["dropletName"].as_str().or(args["dropletId"].as_str()).unwrap_or("app-staging");
-                    let project_name = args["projectName"].as_str().unwrap_or("my-app");
-                    let project_path = args["projectPath"].as_str().unwrap_or_default();
+                    let droplet_name = args["dropletName"]
+                        .as_str()
+                        .or(args["dropletId"].as_str())
+                        .unwrap_or("app-staging");
+                    let project_path = args["projectPath"].as_str().unwrap_or_default().trim();
+                    if project_path.is_empty() {
+                        return Err(CloudLabError::Validation(
+                            "projectPath (absolute Windows path to project folder or .zip archive) is required for stage_app.".into(),
+                        ));
+                    }
+                    let inferred_source_type = match args["sourceType"].as_str() {
+                        Some("zip") => "zip",
+                        Some("folder") => "folder",
+                        _ => {
+                            if project_path.to_ascii_lowercase().ends_with(".zip") {
+                                "zip"
+                            } else {
+                                "folder"
+                            }
+                        }
+                    };
+
+                    // Fail fast: validate & preview local source BEFORE provisioning/booting any VM!
+                    let exclusions = projects::default_exclusions();
+                    let source_preview = if inferred_source_type == "zip" {
+                        projects::preview_zip_archive(project_path, &exclusions, 500)?
+                    } else {
+                        projects::preview_folder(project_path, &exclusions)?
+                    };
+                    let project_name = args["projectName"]
+                        .as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| source_preview.suggested_name.clone());
+
+                    // Validate optional envFilePath up-front if provided for a folder project
+                    if let Some(env_fp) = args["envFilePath"].as_str().filter(|s| !s.trim().is_empty()) {
+                        let _ = validation::validate_env_file_inside_project(project_path, env_fp)?;
+                    }
+
                     let droplet = match resolve_droplet(db, droplet_name) {
-                        Ok(existing) => existing,
+                        Ok(existing) => {
+                            if existing.status == DropletStatus::Running {
+                                existing
+                            } else if matches!(existing.status, DropletStatus::Stopped | DropletStatus::Error) {
+                                // Automatically boot stopped/errored target Droplet and wait for SSH
+                                let settings = db.get_settings()?;
+                                let vbox = VBoxEngine::resolve(&settings.vbox_manage_path)?;
+                                db.update_droplet_status(&existing.id, &DropletStatus::Booting, Some("Booting Ubuntu VM for deployment..."))?;
+                                if let Err(err) = vbox.start_vm_headless(&existing.vbox_name).await {
+                                    let fallback = match vbox.get_vm_runtime_state(&existing.vbox_name).await {
+                                        Ok(st) if st == "running" => DropletStatus::Running,
+                                        _ => DropletStatus::Stopped,
+                                    };
+                                    let _ = db.update_droplet_status(
+                                        &existing.id,
+                                        &fallback,
+                                        Some(&format!("Failed to start VM: {}", err)),
+                                    );
+                                    return Err(err);
+                                }
+                                let mut ssh_ready = false;
+                                for _ in 0..30 {
+                                    tokio::time::sleep(Duration::from_secs(2)).await;
+                                    if let Some(ref kid) = existing.ssh_key_id {
+                                        if let Ok(kp) = keys::load_private_key_for_droplet(db, kid) {
+                                            if let Ok(r) = ssh::exec_remote(&existing.ssh_host, existing.ssh_port, &existing.ssh_user, kp, "true", 6).await {
+                                                if r.exit_code == 0 {
+                                                    ssh_ready = true;
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if !ssh_ready {
+                                    let fallback = if matches!(vbox.get_vm_runtime_state(&existing.vbox_name).await.as_deref(), Ok("running")) {
+                                        DropletStatus::Running
+                                    } else {
+                                        DropletStatus::Stopped
+                                    };
+                                    let _ = db.update_droplet_status(&existing.id, &fallback, Some("VM booted but SSH was not reachable within 60s."));
+                                    return Err(CloudLabError::Provisioning(format!(
+                                        "Existing Droplet '{}' booted, but SSH did not become ready within 60s.",
+                                        existing.name
+                                    )));
+                                }
+                                db.update_droplet_status(&existing.id, &DropletStatus::Running, Some("Ubuntu Server is online."))?;
+                                db.get_droplet(&existing.id)?
+                            } else {
+                                return Err(CloudLabError::Validation(format!(
+                                    "Target Droplet '{}' is currently '{}'. Wait for it to finish or choose a different Droplet name.",
+                                    existing.name,
+                                    existing.status.as_str()
+                                )));
+                            }
+                        }
                         Err(_) => {
                             let req = CreateDropletRequest {
                                 name: droplet_name.to_string(),
-                                region: "nyc1".into(),
-                                os_image_id: "ubuntu-24.04".into(),
+                                region: args["region"].as_str().unwrap_or("nyc1").into(),
+                                os_image_id: args["osImageId"].as_str().unwrap_or("ubuntu-24.04").into(),
                                 plan_id: "developer".into(),
                                 vcpus: args["vcpus"].as_u64().unwrap_or(2) as u32,
                                 ram_mb: args["ramMb"].as_u64().unwrap_or(4096),
@@ -2114,7 +2239,7 @@ pub async fn execute_tool(
                             };
                             let created = provisioner::start_create_droplet(ctx.app.clone(), db.clone(), ctx.provisioner.clone(), req).await?;
                             let mut cur = created.clone();
-                            for _ in 0..100 {
+                            for _ in 0..120 {
                                 tokio::time::sleep(Duration::from_secs(3)).await;
                                 cur = db.get_droplet(&created.id)?;
                                 if cur.status == DropletStatus::Running || cur.status == DropletStatus::Error {
@@ -2132,13 +2257,21 @@ pub async fn execute_tool(
                     };
                     let _ = fullstack_deploy::provision_swapfile(db, &droplet.id, 2).await;
                     let _ = fullstack_deploy::apply_vm_security_hardening(db, &droplet.id).await;
-                    let proj = match resolve_project(db, project_name) {
-                        Ok(p) => p,
+                    let proj = match resolve_project(db, &project_name) {
+                        Ok(mut existing_proj) => {
+                            // Keep project target & source path synchronized with the user's request
+                            existing_proj.source_type = inferred_source_type.to_string();
+                            existing_proj.source_path = project_path.to_string();
+                            existing_proj.target_droplet_id = Some(droplet.id.clone());
+                            existing_proj.updated_at = Utc::now().to_rfc3339();
+                            db.upsert_project(&existing_proj)?;
+                            db.get_project(&existing_proj.id)?
+                        }
                         Err(_) => import_project_record(
                             db,
                             &json!({
                                 "name": project_name,
-                                "sourceType": "folder",
+                                "sourceType": inferred_source_type,
                                 "sourcePath": project_path,
                                 "targetDropletId": droplet.id
                             }),
@@ -2183,10 +2316,24 @@ pub async fn execute_tool(
                     )
                     .await?;
                     ToolExecutionOutput {
-                        summary: format!("Staging pipeline launched for '{}' on '{}'", proj.name, droplet.name),
+                        summary: format!("Staging pipeline launched for '{}' ({}) on '{}'", proj.name, inferred_source_type, droplet.name),
                         data: json!({
-                            "droplet": { "id": droplet.id, "name": droplet.name, "httpPort": droplet.http_port },
-                            "project": { "id": proj.id, "name": proj.name, "composeFile": proj.compose_file },
+                            "droplet": {
+                                "id": droplet.id,
+                                "name": droplet.name,
+                                "httpPort": droplet.http_port,
+                                "httpsPort": droplet.https_port,
+                                "sshPort": droplet.ssh_port,
+                                "localUrl": format!("http://localhost:{}", droplet.http_port)
+                            },
+                            "project": {
+                                "id": proj.id,
+                                "name": proj.name,
+                                "sourceType": proj.source_type,
+                                "sourcePath": proj.source_path,
+                                "composeFile": proj.compose_file,
+                                "detectedServices": source_preview.detected_services
+                            },
                             "prebuildDoctor": doctor,
                             "deployment": dep
                         }),
